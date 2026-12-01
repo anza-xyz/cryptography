@@ -1,0 +1,21 @@
+[package]
+name = "solana-curve25519-syscall"
+description = "Solana Curve25519 Syscall"
+documentation = "https://docs.rs/solana-curve25519-syscall"
+version = "0.1.0"
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+edition = "2021"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[dependencies]
+bytemuck = { workspace = true }
+bytemuck_derive = { workspace = true }
+solana-ed25519 = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+hex-literal = { workspace = true }

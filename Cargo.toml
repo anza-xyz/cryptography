@@ -7,6 +7,7 @@ members = [
     "syscall/bls12-381-syscall",
     "syscall/bn254-syscall",
     "syscall/bn254-backend",
+    "syscall/curve25519-syscall",
 ]
 resolver = "2"
 
