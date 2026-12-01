@@ -271,17 +271,96 @@ fn fallible_pairing_reports_the_first_input_or_subgroup_error() {
             Err(PairingError::Input("decode failure"))
         );
         for count in [0, 1, 2, 31, 32, 33] {
-            let prefix = (0..count).map(|i| Ok((if i % 2 == 0 { p } else { -p }, q)));
+            let prefix = || (0..count).map(|i| (if i % 2 == 0 { p } else { -p }, q));
+            // An input error read before the point's batch completes must
+            // not hide the point.
             assert_eq!(
                 try_multi_pairing(
-                    prefix
-                        .chain(core::iter::once(Ok::<_, ()>((p_bad, bad))))
-                        // A first-pair validation failure permits one read-ahead.
+                    prefix()
+                        .map(Ok)
+                        .chain(core::iter::once(Ok((p_bad, bad))))
                         .chain(core::iter::once(Ok((p, q))))
+                        .chain(core::iter::once(Err("decode failure")))
+                ),
+                Err(PairingError::InvalidG2)
+            );
+            // With G1 identity, G2 is checked at once after the one-item
+            // read-ahead. Otherwise it is checked when its 32-pair Miller
+            // batch completes, and no later item is read.
+            let later = if p_bad.is_identity() {
+                1
+            } else {
+                31 - count % 32
+            };
+            assert_eq!(
+                try_multi_pairing(
+                    prefix()
+                        .map(Ok)
+                        .chain(core::iter::once(Ok::<_, ()>((p_bad, bad))))
+                        .chain(core::iter::repeat_n(Ok((p, q)), later))
                         .chain(core::iter::once_with(|| panic!("read after invalid G2")))
                 ),
                 Err(PairingError::InvalidG2)
             );
+        }
+    }
+}
+
+/// Points on the twist: random ones, which are almost never in G2, ones with
+/// only an order-10069 component, and G2 points with such a component added.
+/// Also returns known membership, except for random points.
+fn twist_point(rng: &mut StdRng, kind: usize) -> (G2Affine, Option<bool>) {
+    use num_bigint::BigUint;
+    let q = BigUint::from_bytes_le(&ArkFq::MODULUS.to_bytes_le());
+    let r = BigUint::from_bytes_le(&ArkFr::MODULUS.to_bytes_le());
+    // The twist has order r*(2q-r), and 10069 divides 2q-r.
+    let cofactor = &q * 2u8 - &r;
+    assert_eq!(&cofactor % 10069u32, BigUint::from(0u8));
+    let to_small_order = (&r * &cofactor / 10069u32).to_u64_digits();
+    let random = loop {
+        let mut field = || ArkFq::from_le_bytes_mod_order(&rng.random::<[u8; 32]>());
+        let x = ArkFq2::new(field(), field());
+        if let Some(point) = G2Affine::get_point_from_x_unchecked(x, rng.random()) {
+            break point;
+        }
+    };
+    let subgroup = G2Affine::generator()
+        .mul_bigint(rng.random::<[u64; 4]>())
+        .into_affine();
+    let small = random.mul_bigint(&to_small_order).into_affine();
+    // The order-10069 component is identity with probability 1/10069.
+    match kind % 4 {
+        0 => (random, None),
+        1 => (small, Some(small.infinity)),
+        2 => ((subgroup + small).into_affine(), Some(small.infinity)),
+        _ => (subgroup, Some(true)),
+    }
+}
+
+#[test]
+fn folded_subgroup_check_matches_standalone_check() {
+    let mut rng = StdRng::seed_from_u64(0x666f_6c64_6564_6732);
+    let p = ours1(G1Affine::generator());
+    let valid = ours2(G2Affine::generator());
+    for i in 0..512 {
+        let (point, known) = twist_point(&mut rng, i);
+        let q = ours2(point);
+        let expected = q.is_in_correct_subgroup();
+        assert_eq!(expected, point.is_in_correct_subgroup_assuming_on_curve());
+        if let Some(known) = known {
+            assert_eq!(expected, known);
+        }
+        // Single-pair and batched paths, including batch boundaries.
+        assert_eq!(pairing(&p, &q).is_some(), expected);
+        if i < 32 {
+            for position in [0, 31, 32, 63] {
+                let pairs = (0..64).map(|j| (p, if j == position { q } else { valid }));
+                assert_eq!(
+                    multi_pairing(pairs).is_some(),
+                    expected,
+                    "position {position}"
+                );
+            }
         }
     }
 }
