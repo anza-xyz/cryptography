@@ -59,8 +59,12 @@ pub fn pairing(p: &g1::Affine, q: &g2::Affine) -> Option<Gt> {
 /// streaming fallible inputs, so a decoding failure cannot be mistaken for the
 /// end of the iterator.
 ///
-/// Validation stops at the first failure, possibly leaving later items unread.
-/// The iterator may be read one item ahead to select the single-pair path.
+/// A G2 point paired with G1 identity is checked as soon as it is read. Any
+/// other G2 point is checked by the Miller loop itself, so one outside the
+/// subgroup is reported once 32 pairs with both points nonidentity have
+/// accumulated, or at the end of the input. Reading stops at the first
+/// reported failure. The iterator may also be read one item ahead to select
+/// the single-pair path.
 ///
 /// Pairs are copied into a stack workspace in batches of up to 32. Miller
 /// squarings are shared within each batch, and batch results are multiplied
@@ -88,9 +92,9 @@ pub fn multi_pairing<P: Borrow<g1::Affine>, Q: Borrow<g2::Affine>>(
 ///
 /// An iterator error returns [`PairingError::Input`], even after an identity or
 /// cancelling prefix. A nonmember G2 point returns [`PairingError::InvalidG2`].
-/// Empty input returns identity. Validation stops at the first error in input
-/// order, with the same one-item read-ahead as [`multi_pairing`]. No heap
-/// allocation is used. Panics in the same case as [`multi_pairing`].
+/// Empty input returns identity. The first error in input order is reported,
+/// with the same read-ahead as [`multi_pairing`]. No heap allocation is used.
+/// Panics in the same case as [`multi_pairing`].
 ///
 /// A decoder should yield `Err` for malformed input, including an incomplete
 /// trailing pair; `None` from `Iterator::next` always means successful end of

@@ -4,9 +4,11 @@
 //! Jacobian representation used by general G2 arithmetic. See
 //! <https://eprint.iacr.org/2013/722> and the Arkworks 0.5 BN implementation:
 //! <https://github.com/arkworks-rs/algebra/blob/v0.5.0/ec/src/models/bn/g2.rs>.
-//! Moving the doubling line's factor of three to G1 and omitting the last
-//! correction-point update follow Firedancer's pairing loop:
+//! Moving the doubling line's factor of three to G1 follows Firedancer's
+//! pairing loop:
 //! <https://github.com/firedancer-io/firedancer/blob/20c3fa1ff2dab737ec075c3e3e302ba778fd98fe/src/ballet/bn254/fd_bn254_pairing.c>.
+//! The last correction step updates its point as well, because the loop's
+//! final point decides G2 subgroup membership; see `miller_batch`.
 
 use crate::{
     backend::{Backend, Fq, Fq2, Fq6, Fq12, MontgomeryBackend, U256},
@@ -133,8 +135,9 @@ impl Homogeneous {
         }
     }
 
-    /// Doubles a nonidentity order-r point and returns its tangent line.
-    /// Such points have nonzero y because r is odd.
+    /// Doubles the point and returns its tangent line. Every point of the
+    /// twist has nonzero y because the twist's order is odd, so Z'=2Y^3*Z is
+    /// zero only when Z is.
     fn double(&mut self) -> DoubleLine {
         let xy_half = (self.x * self.y).halve();
         let yy = self.y.square();
@@ -155,8 +158,10 @@ impl Homogeneous {
     }
 
     /// Adds a finite affine point distinct from this point and its negative.
-    /// The fixed Miller schedule satisfies these conditions for every nonzero
-    /// order-r input, as checked by `schedule_and_constants_have_no_exceptional_steps`.
+    /// The fixed Miller schedule satisfies these conditions for every
+    /// nonidentity point of the twist, as checked by
+    /// `schedule_and_constants_have_no_exceptional_steps`. If they failed,
+    /// Z'=Z*lambda^3 would be zero, and later steps would keep it zero.
     fn add(&mut self, q: (Fq2, Fq2)) -> Line {
         let theta = self.y - q.1 * self.z;
         let lambda = self.x - q.0 * self.z;
@@ -176,16 +181,9 @@ impl Homogeneous {
         }
     }
 
-    /// Computes the mixed-addition line when the resulting point is unused.
-    /// Has the same distinct-point preconditions as `add`.
-    fn line_to(&self, q: (Fq2, Fq2)) -> Line {
-        let theta = self.y - q.1 * self.z;
-        let lambda = self.x - q.0 * self.z;
-        Line {
-            y: lambda,
-            x: -theta,
-            constant: theta * q.0 - lambda * q.1,
-        }
+    /// Whether this is the finite affine point `q`. A zero Z matches nothing.
+    fn matches(&self, q: (Fq2, Fq2)) -> bool {
+        self.z != Fq2::ZERO && self.x == q.0 * self.z && self.y == q.1 * self.z
     }
 }
 
@@ -225,6 +223,23 @@ impl Entry {
 /// A Miller-loop product; it does not yet establish target-group membership.
 pub(super) struct MillerOutput(pub(super) Fq12);
 
+/// Whether the pair enters the Miller loop, which then checks Q. A pair with
+/// an identity point contributes nothing to the product. Q skips the loop
+/// when P is identity, so it is checked here.
+fn enters_loop<E>(p: &g1::Affine, q: &g2::Affine) -> Result<bool, PairingError<E>> {
+    if q.is_identity() {
+        return Ok(false);
+    }
+    if p.is_identity() {
+        return if q.is_in_correct_subgroup() {
+            Ok(false)
+        } else {
+            Err(PairingError::InvalidG2)
+        };
+    }
+    Ok(true)
+}
+
 pub(super) fn multi_miller_loop<P: Borrow<g1::Affine>, Q: Borrow<g2::Affine>, E>(
     pairs: impl IntoIterator<Item = Result<(P, Q), E>>,
 ) -> Result<MillerOutput, PairingError<E>> {
@@ -234,18 +249,14 @@ pub(super) fn multi_miller_loop<P: Borrow<g1::Affine>, Q: Borrow<g2::Affine>, E>
     };
     let (p, q) = pair.map_err(PairingError::Input)?;
     // Keep single-pair calls outside the full Miller workspace.
-    // Membership must still be established before skipping either identity.
     if pairs.peek().is_none() {
-        if !q.borrow().is_in_correct_subgroup() {
-            return Err(PairingError::InvalidG2);
-        }
-        if p.borrow().is_identity() || q.borrow().is_identity() {
+        let (p, q) = (p.borrow(), q.borrow());
+        if !enters_loop(p, q)? {
             return Ok(MillerOutput(Fq12::ONE));
         }
-        return Ok(MillerOutput(miller_batch(&mut [Entry::new(
-            *p.borrow(),
-            *q.borrow(),
-        )])));
+        return miller_batch(&mut [Entry::new(*p, *q)])
+            .map(MillerOutput)
+            .ok_or(PairingError::InvalidG2);
     }
     multi_miller_loop_batched(core::iter::once(Ok((p, q))).chain(pairs))
 }
@@ -257,19 +268,25 @@ fn multi_miller_loop_batched<P: Borrow<g1::Affine>, Q: Borrow<g2::Affine>, E>(
     let mut batch = [Entry::EMPTY; BATCH_SIZE];
     let mut len = 0;
     for pair in pairs {
-        let (p, q) = pair.map_err(PairingError::Input)?;
+        let (p, q) = match pair {
+            Ok(pair) => pair,
+            Err(error) => {
+                // An earlier G2 point that the loop has not checked yet
+                // takes precedence.
+                if len != 0 && miller_batch(&mut batch[..len]).is_none() {
+                    return Err(PairingError::InvalidG2);
+                }
+                return Err(PairingError::Input(error));
+            }
+        };
         let (p, q) = (p.borrow(), q.borrow());
-        // Validate Q even when P is identity.
-        if !q.is_in_correct_subgroup() {
-            return Err(PairingError::InvalidG2);
-        }
-        if p.is_identity() || q.is_identity() {
+        if !enters_loop(p, q)? {
             continue;
         }
         batch[len] = Entry::new(*p, *q);
         len += 1;
         if len == BATCH_SIZE {
-            let next = miller_batch(&mut batch);
+            let next = miller_batch(&mut batch).ok_or(PairingError::InvalidG2)?;
             product = Some(match product {
                 Some(previous) => previous * next,
                 None => next,
@@ -278,7 +295,7 @@ fn multi_miller_loop_batched<P: Borrow<g1::Affine>, Q: Borrow<g2::Affine>, E>(
         }
     }
     if len != 0 {
-        let next = miller_batch(&mut batch[..len]);
+        let next = miller_batch(&mut batch[..len]).ok_or(PairingError::InvalidG2)?;
         product = Some(match product {
             Some(previous) => previous * next,
             None => next,
@@ -292,7 +309,18 @@ fn apply_line_pair(f: Fq12, a: [Fq2; 3], b: [Fq2; 3]) -> Fq12 {
     f.mul_by_01234(&Fq12::product_034(&a, &b))
 }
 
-fn miller_batch(entries: &mut [Entry]) -> Fq12 {
+/// Returns None if any entry's G2 point is outside the prime-order subgroup.
+///
+/// For Q on the twist, Q is in G2 exactly when
+/// [6x+2]Q + psi(Q) - psi^2(Q) + psi^3(Q) = O. G2 satisfies this optimal ate
+/// relation (<https://eprint.iacr.org/2008/096>), and a point of E'(Fq2)
+/// that satisfies it has order dividing gcd(the endomorphism's norm,
+/// #E'(Fq2)) = r, as checked by `fold_criterion_has_no_cofactor_kernel`.
+/// The loop computes the first three terms exactly, because no step of the
+/// schedule meets an equal or opposite point for a nonidentity point of the
+/// twist (`schedule_and_constants_have_no_exceptional_steps`). The result is
+/// compared with -psi^3(Q). As a safeguard, a zero Z matches nothing.
+fn miller_batch(entries: &mut [Entry]) -> Option<Fq12> {
     let mut f = Fq12::ONE;
     for (step, &digit) in ATE_DIGITS.iter().rev().skip(1).enumerate() {
         if step != 0 {
@@ -329,15 +357,18 @@ fn miller_batch(entries: &mut [Entry]) -> Fq12 {
             }
         }
     }
+    let mut valid = true;
     for entry in entries.iter_mut() {
         let q1 = characteristic(entry.q.to_montgomery());
         let q2 = characteristic(q1);
         let p = entry.p.to_montgomery();
         let first = entry.r.add(q1).evaluate(&p);
-        let second = entry.r.line_to((q2.0, -q2.1)).evaluate(&p);
+        let second = entry.r.add((q2.0, -q2.1)).evaluate(&p);
         f = apply_line_pair(f, first, second);
+        let q3 = characteristic(q2);
+        valid &= entry.r.matches((q3.0, -q3.1));
     }
-    f
+    valid.then_some(f)
 }
 
 #[cfg(test)]
@@ -347,9 +378,9 @@ mod tests {
     use ark_bn254::{
         Fq as ArkFq, Fq2 as ArkFq2, Fq6 as ArkFq6, Fq12 as ArkFq12, Fr as ArkFr, G2Affine,
     };
-    use ark_ec::{AffineRepr, CurveGroup};
+    use ark_ec::{AffineRepr, CurveGroup, models::CurveConfig};
     use ark_ff::{AdditiveGroup, BigInteger, Field as _, PrimeField};
-    use num_bigint::BigUint;
+    use num_bigint::{BigInt, BigUint};
     use rand::{RngExt, SeedableRng, rngs::StdRng};
     use std::sync::LazyLock;
 
@@ -363,18 +394,58 @@ mod tests {
         )
     }
 
+    /// q, r, the trace t and the twist cofactor h, so #E'(Fq2) = h*r.
+    fn curve_constants() -> (BigUint, BigUint, BigUint, BigUint) {
+        let q = BigUint::from_bytes_le(&ArkFq::MODULUS.to_bytes_le());
+        let r = BigUint::from_bytes_le(&ArkFr::MODULUS.to_bytes_le());
+        let x = BigUint::from(BN_X);
+        let t = &x * &x * 6u8 + 1u8;
+        let h = ark_bn254::g2::Config::COFACTOR
+            .iter()
+            .rev()
+            .fold(BigUint::from(0u8), |acc, limb| (acc << 64) + limb);
+        assert_eq!(r, &q + 1u8 - &t);
+        assert_eq!(h, &q * 2u8 - &r);
+        (q, r, t, h)
+    }
+
+    fn gcd(mut left: BigUint, mut right: BigUint) -> BigUint {
+        while right != BigUint::from(0u8) {
+            let remainder = &left % &right;
+            left = right;
+            right = remainder;
+        }
+        left
+    }
+
+    /// The norm of a+b*psi, where psi^2-t*psi+q=0. Multiplying by the
+    /// conjugate a+b*(t-psi) shows that a point killed by a+b*psi is also
+    /// killed by the norm.
+    fn norm(a: &BigInt, b: &BigInt, t: &BigInt, q: &BigInt) -> BigUint {
+        (a * a + a * b * t + b * b * q).to_biguint().unwrap()
+    }
+
+    /// The loop runs on a point of the twist before its membership is known,
+    /// so no step may be exceptional for any nonidentity point of E'(Fq2).
     #[test]
     fn schedule_and_constants_have_no_exceptional_steps() {
         assert_eq!(core::mem::size_of::<Entry>(), 384);
         assert!(core::mem::size_of::<[Entry; BATCH_SIZE]>() <= 12288);
-        let order = BigUint::from_bytes_le(&ArkFr::MODULUS.to_bytes_le());
-        let q = BigUint::from_bytes_le(&ArkFq::MODULUS.to_bytes_le());
+        let (q, r, t, h) = curve_constants();
+        let order = &h * &r;
+        let one = BigUint::from(1u8);
+        // Odd order: no point has y=0, so doubling is never exceptional and
+        // never yields identity from a nonidentity point.
+        assert_eq!(&order % 2u8, one);
         let mut scalar = BigUint::from(1u8);
         for &digit in ATE_DIGITS.iter().rev().skip(1) {
-            // Prime odd order makes every nonzero point safe to double.
-            assert!(scalar > BigUint::from(0u8) && scalar < order);
             scalar *= 2u8;
-            assert!(scalar > BigUint::from(1u8) && scalar < &order - 1u8);
+            if digit != 0 {
+                // Adding Q or -Q to [scalar]Q is exceptional only for a point
+                // whose order divides scalar-1 or scalar+1.
+                assert_eq!(gcd(&scalar - 1u8, order.clone()), one);
+                assert_eq!(gcd(&scalar + 1u8, order.clone()), one);
+            }
             match digit {
                 1 => scalar += 1u8,
                 -1 => scalar -= 1u8,
@@ -383,13 +454,63 @@ mod tests {
             }
         }
         assert_eq!(scalar, BigUint::from(BN_X) * 6u8 + 2u8);
-        let q1 = &q % &order;
-        let negative_q2 = &order - ((&q * &q) % &order);
-        for addend in [q1, negative_q2] {
-            assert_ne!(scalar, addend);
-            assert_ne!(scalar, &order - &addend);
-            scalar = (scalar + addend) % &order;
-            assert_ne!(scalar, BigUint::from(0u8));
+        // The correction steps add psi(Q) to [s]Q, then -psi^2(Q) to
+        // [s]Q+psi(Q). They are exceptional only for a point killed by s-psi,
+        // s+psi, s+psi+psi^2 or s+psi-psi^2. With psi^2=t*psi-q, the last two
+        // are (s-q)+(1+t)*psi and (s+q)+(1-t)*psi.
+        let (s, q, t) = (BigInt::from(scalar), BigInt::from(q), BigInt::from(t));
+        for (a, b) in [
+            (s.clone(), BigInt::from(-1)),
+            (s.clone(), BigInt::from(1)),
+            (&s - &q, &t + 1),
+            (&s + &q, 1 - &t),
+        ] {
+            assert_eq!(gcd(norm(&a, &b, &t, &q), order.clone()), one);
+        }
+    }
+
+    #[test]
+    fn fold_criterion_has_no_cofactor_kernel() {
+        let (q, r, t, h) = curve_constants();
+        let s = BigUint::from(BN_X) * 6u8 + 2u8;
+        // f(T)=s+T-T^2+T^3 vanishes at T=q modulo r.
+        assert_eq!((&s + &q + q.pow(3)) % &r, q.pow(2) % &r);
+        // Reduce f modulo T^2-t*T+q, using T^3=(t^2-q)*T-t*q, to a+b*T.
+        let (s, q, t) = (BigInt::from(s), BigInt::from(q), BigInt::from(t));
+        let a = &s + &q - &t * &q;
+        let b = 1 - &t + t.pow(2) - &q;
+        // The twist has order h*r; f(psi)Q=0 implies [norm]Q=0.
+        assert_eq!(gcd(norm(&a, &b, &t, &q), &h * &r), r);
+    }
+
+    /// No on-curve input reaches an exceptional step, but the folded check
+    /// must reject if one did: adding an equal or opposite point zeroes Z,
+    /// later steps keep it zero, and a zero Z matches nothing.
+    #[test]
+    fn exceptional_additions_leave_z_zero() {
+        let mut rng = StdRng::seed_from_u64(0x7a65_726f_5f7a_7631);
+        for _ in 0..16 {
+            let q = G2Affine::generator()
+                .mul_bigint(rng.random::<[u64; 4]>())
+                .into_affine();
+            let other = (q + G2Affine::generator()).into_affine();
+            let scale = random2(&mut rng);
+            assert_ne!(scale, ArkFq2::ZERO);
+            for addend in [q, -q] {
+                let mut state = Homogeneous {
+                    x: ours2(q.x * scale),
+                    y: ours2(q.y * scale),
+                    z: ours2(scale),
+                };
+                let addend = (ours2(addend.x), ours2(addend.y));
+                state.add(addend);
+                assert_eq!(state.z, Fq2::ZERO);
+                state.double();
+                assert_eq!(state.z, Fq2::ZERO);
+                state.add((ours2(other.x), ours2(other.y)));
+                assert_eq!(state.z, Fq2::ZERO);
+                assert!(!state.matches(addend));
+            }
         }
     }
 
@@ -434,11 +555,6 @@ mod tests {
                 if digit != 0 {
                     let addend = if digit == 1 { q } else { -q };
                     let slope = (point.y - addend.y) * (point.x - addend.x).inverse().unwrap();
-                    check_line(
-                        &state.line_to((ours2(addend.x), ours2(addend.y))),
-                        point,
-                        slope,
-                    );
                     check_line(&state.add((ours2(addend.x), ours2(addend.y))), point, slope);
                     point = (point.into_group() + addend).into_affine();
                     check_state(&state, point);
@@ -454,15 +570,15 @@ mod tests {
             check2(actual_q2.1, q2.y);
             for addend in [q1, -q2] {
                 let slope = (point.y - addend.y) * (point.x - addend.x).inverse().unwrap();
-                check_line(
-                    &state.line_to((ours2(addend.x), ours2(addend.y))),
-                    point,
-                    slope,
-                );
                 check_line(&state.add((ours2(addend.x), ours2(addend.y))), point, slope);
                 point = (point.into_group() + addend).into_affine();
                 check_state(&state, point);
             }
+            let q3 = q2.mul_bigint(ArkFq::MODULUS).into_affine();
+            assert_eq!(point, -q3);
+            let actual_q3 = characteristic(actual_q2);
+            assert!(state.matches((actual_q3.0, -actual_q3.1)));
+            assert!(!state.matches(actual_q3));
         }
     }
 
