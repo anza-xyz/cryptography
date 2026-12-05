@@ -330,6 +330,26 @@ mod tests {
     }
 
     #[test]
+    fn public_statement_vector() {
+        let vector: serde_json::Value =
+            serde_json::from_str(include_str!("../test-vectors/seed-chain-v1.json")).unwrap();
+        let seed: Seed = hex::decode(vector["seed"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let statement = statement_from_seed(seed);
+        assert_eq!(
+            hex::encode(statement.commit_of_seed),
+            vector["commit_of_seed"]
+        );
+        assert_eq!(hex::encode(statement.hash_of_sk), vector["hash_of_sk"]);
+        assert_eq!(
+            hex::encode(authentication_transcript(statement)),
+            vector["authentication_transcript"]
+        );
+    }
+
+    #[test]
     fn round_trip_proof_verifies() {
         let proof = gen_pokos(sample_seed()).unwrap();
 
