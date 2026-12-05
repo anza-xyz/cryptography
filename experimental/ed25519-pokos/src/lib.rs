@@ -113,8 +113,8 @@ const AUTH_TRANSCRIPT_DOMAIN: &[u8] = b"ed25519-pokos/auth-transcript/v1";
 
 /// Magic bytes at the start of a serialized [`SeedChainProofEnvelope`].
 ///
-/// "EPKOS001" — Ed25519 POKOS format version 1.
-const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS001";
+/// "EPKOS002" — Ed25519 POKOS with limb-wise public digest binding.
+const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS002";
 
 pub mod private_seed_chain;
 pub mod prover;
@@ -358,6 +358,59 @@ mod tests {
     }
 
     #[test]
+    fn rejects_field_congruent_digests_with_valid_authentication() {
+        use p3_field::PrimeField32;
+        use p3_koala_bear::KoalaBear;
+        use solana_ed25519::ed_sigs::{SigningKey, VerificationKey};
+
+        let seed = sample_seed();
+        let proof = gen_pokos(seed).unwrap();
+        assert_eq!(verify_pokos(&proof), Ok(()));
+        let signing_key = SigningKey::from(derive_secret_key_material(seed).sk_seed);
+        let verification_key = VerificationKey::try_from(proof.authentication_key).unwrap();
+        let modulus = u64::from(KoalaBear::ORDER_U32);
+        let mut accepted = Vec::new();
+
+        for digest_index in 0..2 {
+            for word_index in 0..8 {
+                let mut changed = proof.clone();
+                let digest = if digest_index == 0 {
+                    &mut changed.statement.commit_of_seed
+                } else {
+                    &mut changed.statement.hash_of_sk
+                };
+                let word = &mut digest[word_index * 8..(word_index + 1) * 8];
+                let initial = sha512::INITIAL_STATE[word_index];
+                let state = u64::from_be_bytes(word.try_into().unwrap()).wrapping_sub(initial);
+                // Change the pre-feed-forward word by one field modulus,
+                // without wrapping the addition in that state word.
+                let alias = state
+                    .checked_add(modulus)
+                    .unwrap_or_else(|| state - modulus);
+                word.copy_from_slice(&alias.wrapping_add(initial).to_be_bytes());
+                assert_ne!(changed.statement, proof.statement);
+
+                // Re-sign so rejection must come from the STARK's binding
+                // to the full digests, not from the outer signature check.
+                let transcript = authentication_transcript(changed.statement);
+                changed.authentication_signature = signing_key.sign(&transcript);
+                verification_key
+                    .verify(&changed.authentication_signature, &transcript)
+                    .unwrap();
+
+                match verify_pokos(&changed) {
+                    Err(VerifyError::InvalidSkDerivationProof) => {}
+                    result => accepted.push((digest_index, word_index, result)),
+                }
+            }
+        }
+        assert!(
+            accepted.is_empty(),
+            "digest aliases were not rejected: {accepted:?}"
+        );
+    }
+
+    #[test]
     fn rejects_wrong_authentication_key() {
         let mut proof = gen_pokos(sample_seed()).unwrap();
         let other_seed = [9_u8; ED25519_SEED_LEN];
@@ -410,6 +463,14 @@ mod tests {
 
         assert_eq!(
             deserialize_proof(&encoded),
+            Err(DeserializeError::InvalidMagic)
+        );
+    }
+
+    #[test]
+    fn rejects_legacy_proof_format() {
+        assert_eq!(
+            deserialize_proof(b"EPKOS001"),
             Err(DeserializeError::InvalidMagic)
         );
     }

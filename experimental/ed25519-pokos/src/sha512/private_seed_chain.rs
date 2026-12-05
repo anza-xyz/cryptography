@@ -1,6 +1,9 @@
 use super::{
     INITIAL_STATE, Sha512Circuit, Sha512ProofSettings, Sha512SegmentChainProof, Sha512StarkConfig,
-    air::{MessageAirBundle, PrivateSeedChainBlocks, Sha512RoundAir},
+    air::{
+        LIMBS_PER_WORD, MessageAirBundle, PrivateSeedChainBlocks, SEED_CHAIN_PUBLIC_VALUES,
+        Sha512RoundAir,
+    },
     deserialize_segment_chain_proof,
     proof_api::{meets_minimum_verifier_policy, setup_config, validate_settings_for_proving},
     serialize_segment_chain_proof,
@@ -172,32 +175,24 @@ fn witness_from_seed(seed: Seed) -> PrivateSeedChainWitness {
 
 pub(crate) fn public_values_from_statement(
     public: PrivateSeedChainPublic,
-) -> [p3_koala_bear::KoalaBear; 16] {
-    let mut values = [p3_koala_bear::KoalaBear::ZERO; 16];
+) -> [p3_koala_bear::KoalaBear; SEED_CHAIN_PUBLIC_VALUES] {
+    let mut values = [p3_koala_bear::KoalaBear::ZERO; SEED_CHAIN_PUBLIC_VALUES];
     // The proof exposes the pre-feed-forward SHA-512 round state at row 80, while the public
     // statement exposes the post-feed-forward digest. Reconstruct the former by subtracting the
     // standard initial chaining value word-by-word modulo 2^64.
-    for (i, chunk) in public
-        .commit_of_seed
-        .as_chunks::<8>()
-        .0
+    // A whole u64 reduced modulo KoalaBear would lose information. Each
+    // 16-bit limb fits in the field and is bound separately by the AIR.
+    for (digest_index, digest) in [public.commit_of_seed, public.hash_of_sk]
         .iter()
-        .take(8)
         .enumerate()
     {
-        let digest_word = u64::from_be_bytes(*chunk);
-        values[i] = super::ops::bb(digest_word.wrapping_sub(INITIAL_STATE[i]));
-    }
-    for (i, chunk) in public
-        .hash_of_sk
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .take(8)
-        .enumerate()
-    {
-        let digest_word = u64::from_be_bytes(*chunk);
-        values[8 + i] = super::ops::bb(digest_word.wrapping_sub(INITIAL_STATE[i]));
+        for (i, chunk) in digest.as_chunks::<8>().0.iter().enumerate() {
+            let state_word = u64::from_be_bytes(*chunk).wrapping_sub(INITIAL_STATE[i]);
+            for limb in 0..LIMBS_PER_WORD {
+                values[(digest_index * 8 + i) * LIMBS_PER_WORD + limb] =
+                    p3_koala_bear::KoalaBear::from_u16((state_word >> (16 * limb)) as u16);
+            }
+        }
     }
     values
 }
@@ -423,5 +418,79 @@ mod tests {
             public_values_from_statement(bundle.public),
             bundle.air_bundle.final_public_values
         );
+    }
+
+    #[test]
+    fn statement_public_values_preserve_word_boundaries() {
+        use p3_koala_bear::KoalaBear;
+
+        // Digests equal to the initial state encode all-zero round states.
+        let mut digest = [0_u8; 64];
+        for (bytes, initial) in digest.as_chunks_mut::<8>().0.iter_mut().zip(INITIAL_STATE) {
+            *bytes = initial.to_be_bytes();
+        }
+        let base = PrivateSeedChainPublic {
+            commit_of_seed: digest,
+            hash_of_sk: digest,
+        };
+        assert_eq!(public_values_from_statement(base), [KoalaBear::ZERO; 64]);
+
+        for digest_index in 0..2 {
+            for (word_index, initial) in INITIAL_STATE.into_iter().enumerate() {
+                for state in [
+                    0,
+                    1,
+                    0xffff,
+                    0x1_0000,
+                    0xffff_ffff,
+                    0x1_0000_0000,
+                    0xffff_ffff_ffff,
+                    0x1_0000_0000_0000,
+                    u64::MAX,
+                    initial.wrapping_neg(),
+                ] {
+                    let mut public = base;
+                    let digest = if digest_index == 0 {
+                        &mut public.commit_of_seed
+                    } else {
+                        &mut public.hash_of_sk
+                    };
+                    digest[word_index * 8..(word_index + 1) * 8]
+                        .copy_from_slice(&state.wrapping_add(initial).to_be_bytes());
+
+                    let mut expected = [KoalaBear::ZERO; 64];
+                    let offset = (digest_index * 8 + word_index) * 4;
+                    for (limb, bytes) in state.to_le_bytes().as_chunks::<2>().0.iter().enumerate() {
+                        expected[offset + limb] = KoalaBear::from_u16(u16::from_le_bytes(*bytes));
+                    }
+                    assert_eq!(
+                        public_values_from_statement(public),
+                        expected,
+                        "digest {digest_index}, word {word_index}, state {state:#018x}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn air_constrains_every_public_digest_limb() {
+        use p3_air::check_all_constraints;
+        use p3_koala_bear::KoalaBear;
+
+        let bundle = build_private_seed_chain_bundle(sample_seed()).air_bundle;
+        let air = Sha512RoundAir::new(bundle.preprocessed);
+        let check = |values: &[KoalaBear]| check_all_constraints(&air, &bundle.main, values, None);
+        assert!(check(&bundle.final_public_values).failures.is_empty());
+
+        // Check the AIR directly: a changed public input must violate a
+        // constraint even when a prover recomputes the Fiat-Shamir transcript.
+        for index in 0..bundle.final_public_values.len() {
+            let mut values = bundle.final_public_values;
+            values[index] += KoalaBear::ONE;
+            let failures = check(&values).failures;
+            assert_eq!(failures.len(), 1, "public limb {index}: {failures:?}");
+            assert_eq!(failures[0].row, if index < 32 { 80 } else { 336 });
+        }
     }
 }

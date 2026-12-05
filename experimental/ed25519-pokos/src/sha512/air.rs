@@ -14,11 +14,13 @@
 //!
 //! ## Public values
 //!
-//! The active PoKOS seed-chain statement exposes 16 public values:
-//! the 8 pre-feed-forward words for the commit segment followed by the 8
-//! pre-feed-forward words for the hash-of-sk segment. The verifier reconstructs
-//! each SHA-512 digest externally by adding the standard initial state word-wise
-//! modulo 2⁶⁴, so the AIR does **not** constrain the feed-forward addition.
+//! The active PoKOS seed-chain statement exposes 64 public values:
+//! four little-endian 16-bit limbs for each of the eight pre-feed-forward words,
+//! first for the commit segment and then for the hash-of-sk segment. Binding
+//! each limb separately preserves all 64 bits of each word in the base field.
+//! The verifier subtracts the standard initial state word-wise modulo 2⁶⁴
+//! from each digest before splitting it into limbs. The AIR therefore does
+//! **not** constrain the feed-forward addition.
 //!
 //! ## Preprocessed trace
 //!
@@ -48,11 +50,13 @@ use p3_matrix::dense::RowMajorMatrix;
 
 use super::circuit::Sha512Circuit;
 use super::constants::{INITIAL_STATE, K};
-use super::ops::{bb, big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use super::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
 use super::trace::BlockTrace;
 use columns::*;
 use constraints::*;
 use trace_builder::*;
+
+pub(crate) const SEED_CHAIN_PUBLIC_VALUES: usize = 2 * 8 * LIMBS_PER_WORD;
 
 /// The Plonky3 AIR for SHA-512 block compression.
 ///
@@ -115,7 +119,7 @@ impl BaseAir<KoalaBear> for Sha512RoundAir {
     }
 
     fn num_public_values(&self) -> usize {
-        16
+        SEED_CHAIN_PUBLIC_VALUES
     }
 }
 
@@ -182,16 +186,20 @@ where
             }
         }
 
-        let public: [AB::PublicVar; 16] = core::array::from_fn(|i| builder.public_values()[i]);
+        let public: [AB::PublicVar; SEED_CHAIN_PUBLIC_VALUES] =
+            core::array::from_fn(|i| builder.public_values()[i]);
         let commit_final_sel = local_prep[PREP_COMMIT_FINAL_SELECTOR_COL];
         let hash_final_sel = local_prep[PREP_HASH_FINAL_SELECTOR_COL];
         for i in 0..8 {
-            builder.assert_zero(
-                commit_final_sel * (public[i].into() - pack_word_from_limbs::<AB>(local, i)),
-            );
-            builder.assert_zero(
-                hash_final_sel * (public[8 + i].into() - pack_word_from_limbs::<AB>(local, i)),
-            );
+            for limb in 0..LIMBS_PER_WORD {
+                let value = local[limb_col(WORD_A + i, limb)];
+                builder.assert_zero(
+                    commit_final_sel * (public[i * LIMBS_PER_WORD + limb].into() - value),
+                );
+                builder.assert_zero(
+                    hash_final_sel * (public[(8 + i) * LIMBS_PER_WORD + limb].into() - value),
+                );
+            }
         }
         let round_sel = local_prep[PREP_ROUND_SELECTOR_COL];
 
@@ -456,8 +464,8 @@ impl Sha512Circuit {
     /// * **Row 80** (final state row): Contains only the 8 working-state limbs
     ///   (`round_states[80]`) together with the lag history
     ///   for the schedule, and degenerate "padding helpers" (W = K = 0, all carry /
-    ///   bit columns zeroed).  This row's words are bound to the 8 public values by
-    ///   the `PREP_FINAL_SELECTOR_COL` constraint.
+    ///   bit columns zeroed). In the seed chain, each commit/hash final selector
+    ///   binds this row's 32 working-state limbs to its corresponding public values.
     ///
     /// * **Rows 81–127** (padding rows): Degenerate rows that extend the trace to
     ///   the required power-of-two length (128).  The register-shift transition
@@ -600,7 +608,7 @@ impl Sha512Circuit {
 pub(crate) struct MessageAirBundle {
     pub(crate) main: RowMajorMatrix<KoalaBear>,
     pub(crate) preprocessed: RowMajorMatrix<KoalaBear>,
-    pub(crate) final_public_values: [KoalaBear; 16],
+    pub(crate) final_public_values: [KoalaBear; SEED_CHAIN_PUBLIC_VALUES],
     pub(crate) degree_bits: usize,
 }
 
