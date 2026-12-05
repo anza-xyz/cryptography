@@ -1,15 +1,15 @@
 # Ed25519 Proof of Knowledge of Seed (POKOS)
 
-This crate is an experimental implementation testing (post-quantum) Proof of Knowledge (PoK) on an Ed25519 seed (see https://eprint.iacr.org/2025/1368). It constructs a zero-knowledge proof that a prover knows a seed used to derive an Ed25519 secret key—without revealing the seed or the key itself.
-
-This mechanism is useful for seamless blockchain migration, specifically on networks like Solana that natively rely on Ed25519 for account authentication. Because accounts are intrinsically tied to these public keys, a traditional transition to post-quantum signatures would require users to transfer assets and state to entirely new addresses. However, because EdDSA keys are deterministically derived from a seed (per RFC 8032), that seed can act as a reusable witness in a Post-Quantum Non-Interactive Zero-Knowledge (PQ-NIZK) proof. This allows a user to authorize a new quantum-safe key under their original on-chain identity, protecting dormant accounts and avoiding the friction of a network-wide asset migration even if the legacy public key has already been exposed.
-
-The goal is not simply to prove knowledge of an Ed25519 secret key. The seed, or a commitment to it, is intended to be reused in a separate protocol that derives post-quantum keys from the same root. Consequently, the proof must constrain the entire seed derivation path, rather than merely validating the final Ed25519 key material.
+This experimental crate studies proof of knowledge of a root seed in the context of
+post-quantum account migration. It combines a SHA-512 STARK with an Ed25519
+signature. See the [protocol motivation](https://eprint.iacr.org/2025/1368)
+and the [verification scope](#verification-scope) below. Use public test seeds
+with this configuration.
 
 ## Protocol shape
 
 The public statement is `(commit_of_seed, hash_of_sk)`.  The prover holds the
-secret `seed` and proves the following derivation chain in zero knowledge:
+private input `seed`. The honest prover computes the following derivation chain:
 
 ```
 commit_of_seed = SHA512("ed25519-pokos/commit/v1"   || seed)
@@ -21,31 +21,32 @@ hash_of_sk     = SHA512("ed25519-pokos/hash-sk/v1"  || sk_seed)
 Each domain label is zero-padded to 32 bytes, then concatenated with the
 32-byte payload to form a single 64-byte message hashed in one SHA-512 block.
 
-All three SHA-512 evaluations are proved by a single Plonky3 STARK over the
-SHA-512 compression function.  The outer proof envelope is then signed by the
-Ed25519 key derived from `sk_seed`, binding the proof to the key owner without
-exposing either the seed or the secret key.
+One Plonky3 STARK covers the three SHA-512 computations. The prover signs the
+following byte string with the Ed25519 key derived from `sk_seed`:
 
-## Security tradeoff
+```text
+ASCII("ed25519-pokos/auth-transcript/v1") || 0x00 || commit_of_seed || hash_of_sk
+```
 
-This is a **temporary** construction.  It does not prove `sk → pk` inside the
-circuit; that link is enforced externally by the Ed25519 signature over the
-proof transcript.
+The two digests are 64 raw bytes each. The [public test vector](test-vectors/seed-chain-v1.json)
+gives the root seed, both digests and the complete signed message in hexadecimal.
 
-- The ZK proof ties `seed → sk`.
-- The Ed25519 signature ties `sk → pk`.
+## Verification scope
 
-This is weaker than a fully end-to-end statement because the linkage to `pk` is
-not proven inside the circuit — it is enforced by an external signature.
-
-In the pre-quantum setting this is sufficient: only the legitimate owner of `sk`
-can produce a valid signature.  In a post-quantum setting, once an adversary can
-recover `sk` from `pk`, the signature no longer adds meaningful security.  At
-that point the temporary authentication layer becomes unnecessary anyway, and the
-system can rely on the revealed `sk` directly.
-
-This construction should be read as a temporary engineering compromise, not as
-the ideal final statement.
+- `verify_pokos` checks the STARK using the default proof settings. It derives
+  the AIR public values from the two digests, reading big-endian 64-bit words,
+  subtracting the SHA-512 initial state word modulo 2^64, and mapping each
+  result into one KoalaBear field element. This last conversion is many-to-one.
+- Signature verification authenticates the full digest bytes under
+  `authentication_key` supplied in the envelope. The circuit omits the
+  derivation of that public key from the private `sk_seed`. The verification
+  API takes no expected account key, and the signed message contains no
+  replacement key. An account migration protocol must bind both identities
+  and the requested operation separately.
+- The default configuration selects [Plonky3 0.8.0
+  `TwoAdicFriPcs`](https://docs.rs/p3-fri/0.8.0/src/p3_fri/two_adic_pcs.rs.html#907),
+  which declares `ZK = false`. This profile provides no zero-knowledge
+  guarantee for the private input.
 
 ## Fully sound version
 
@@ -69,12 +70,12 @@ exceeds **1 billion gates**.  The dominant cost is in-circuit elliptic-curve
 arithmetic for the `sk → pk` derivation.
 
 By contrast, this construction avoids that expensive step: instead of proving
-`sk → pk` in circuit it exposes `hash_of_sk` and delegates the `sk → pk` link
-to an external Ed25519 signature.  The result is far more practical:
+`sk → pk` in circuit it exposes `hash_of_sk` and authenticates the statement
+with an external Ed25519 signature.  The result is far more practical:
 
 | Construction | Proof size (default settings) |
 |---|---|
-| This crate (temporary) | ~401 KB |
+| This crate (temporary) | 361,729 bytes in the sample run |
 | Fully end-to-end | not yet practical |
 
 ## Crate layout
@@ -141,16 +142,17 @@ Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
 ```
 commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
 hash_of_sk: [52, 5c, 52, 0a, 8a, 61, bf, 28, df, 5b, a5, 4e, 31, fe, 53, 2d, 43, 3a, 35, 91, 5d, 6e, 78, 71, 4f, 01, 4c, de, c7, d8, 5f, 48, 9e, 91, a4, 3a, c9, be, 1b, ce, 63, a1, 15, 79, 84, 14, b4, ef, 06, c6, ec, c9, 60, 78, 0a, 52, 0c, ff, 48, d8, 75, fd, 6a, 67]
-proving_time_ms: 55
-verification_time_ms: 13
+proving_time_ms: 56
+verification_time_ms: 20
 air_trace_rows: 512
 air_trace_cols: 1076
-proof_bytes: 400848
+proof_bytes: 361729
 verification: ok
 ```
 
-The trace shape and proof envelope bytes are stable unless the AIR or the
-default `Sha512ProofSettings` change.
+The byte count is for the serialized envelope in this run. It can vary across
+runs with the same seed and settings. The public statement and authentication
+transcript are deterministic and can be checked against the test vector.
 
 ## Current implementation status
 
@@ -158,8 +160,8 @@ default `Sha512ProofSettings` change.
   three-segment proof.
 - The authentication key and signature use the Ed25519 implementation in this
   repo (`solana-ed25519` crate).
-- The `sk → pk` link is **not** proved inside the circuit; it remains external
-  and is enforced by the Ed25519 signature over the proof statement.
+- The prover derives the authentication key from `sk_seed`. The verifier checks
+  the signature under the supplied key as described in [Verification scope](#verification-scope).
 - The proof settings (`Sha512ProofSettings`) are configurable, but the
   verifier enforces minimum security thresholds and rejects proofs produced
   with weaker parameters.

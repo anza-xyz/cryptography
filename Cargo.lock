@@ -731,6 +731,7 @@ name = "ed25519-pokos"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "hex",
  "p3-air",
  "p3-challenger",
  "p3-commit",
@@ -745,6 +746,7 @@ dependencies = [
  "p3-uni-stark",
  "rand 0.9.4",
  "serde",
+ "serde_json",
  "sha2 0.11.1",
  "solana-ed25519",
 ]
