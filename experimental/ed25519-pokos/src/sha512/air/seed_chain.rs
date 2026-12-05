@@ -11,8 +11,8 @@ use super::{
     PREP_PAYLOAD_WORD1_SELECTOR_COL, PREP_PAYLOAD_WORD2_SELECTOR_COL,
     PREP_PAYLOAD_WORD3_SELECTOR_COL, PREP_ROUND_SELECTOR_COL, PREP_SEGMENT_COMMIT_SELECTOR_COL,
     PREP_SEGMENT_DERIVE_SELECTOR_COL, PREP_SEGMENT_HASH_SELECTOR_COL, PREP_TRANSITION_SELECTOR_COL,
-    PrivateSeedChainBlocks, SHA_ROUNDS_PLUS_INIT, Sha512Circuit, TRACE_ROWS, WORD_A, WORD_K,
-    WORD_W, bb, limb_col, set_private_seed_chain_derive_final_carries,
+    PrivateSeedChainBlocks, SEED_CHAIN_PUBLIC_VALUES, SHA_ROUNDS_PLUS_INIT, Sha512Circuit,
+    TRACE_ROWS, WORD_A, WORD_K, WORD_W, limb_col, set_private_seed_chain_derive_final_carries,
     set_private_seed_chain_words,
 };
 
@@ -40,7 +40,7 @@ pub(super) fn build_private_seed_chain_air_bundle(
     let mut main_values = vec![KoalaBear::ZERO; total_rows * AIR_WIDTH];
     let mut prep_values = vec![KoalaBear::ZERO; total_rows * AIR_WIDTH];
 
-    let mut final_public_values = [KoalaBear::ZERO; 16];
+    let mut final_public_values = [KoalaBear::ZERO; SEED_CHAIN_PUBLIC_VALUES];
 
     for row in 0..total_rows {
         let dst_base = row * AIR_WIDTH;
@@ -124,11 +124,14 @@ pub(super) fn build_private_seed_chain_air_bundle(
             }
         }
 
-        if seg == 0 {
-            final_public_values[..8].copy_from_slice(&trace.round_states[80].map(bb));
-        }
-        if seg == 2 {
-            final_public_values[8..].copy_from_slice(&trace.round_states[80].map(bb));
+        if seg == 0 || seg == 2 {
+            let offset = (seg / 2) * 8 * LIMBS_PER_WORD;
+            for (i, word) in trace.round_states[80].iter().enumerate() {
+                for limb in 0..LIMBS_PER_WORD {
+                    final_public_values[offset + i * LIMBS_PER_WORD + limb] =
+                        KoalaBear::from_u16((word >> (16 * limb)) as u16);
+                }
+            }
         }
     }
 

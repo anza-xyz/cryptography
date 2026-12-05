@@ -80,7 +80,7 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
 /// # Errors
 ///
 /// - [`DeserializeError::InvalidMagic`] if the leading bytes are not
-///   `EPKOS001`.
+///   `EPKOS002` (including envelopes from the previous `EPKOS001` format).
 /// - [`DeserializeError::Truncated`] if the byte slice ends before all fields
 ///   have been read, or if a length prefix points past the end of the slice.
 /// - [`DeserializeError::InvalidSignature`] if the Ed25519 signature bytes are

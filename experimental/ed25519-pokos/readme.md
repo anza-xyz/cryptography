@@ -100,13 +100,19 @@ verifier binary need not link any prover code.
 `serialize_proof` / `deserialize_proof` produce a versioned byte sequence:
 
 ```
-[magic: 8 bytes "EPKOS001"]
+[magic: 8 bytes "EPKOS002"]
 [commit_of_seed: 64 bytes]
 [hash_of_sk: 64 bytes]
 [sha512_proof_len: 8 bytes big-endian u64] [sha512_proof: N bytes]
 [authentication_key: 32 bytes]
 [authentication_signature: 64 bytes]
 ```
+
+Version 2 binds every pre-feed-forward digest word as four 16-bit public
+limbs, rather than reducing the entire 64-bit word modulo KoalaBear. This
+changes the AIR statement and is incompatible with version 1 proofs. The
+deserializer rejects `EPKOS001` envelopes; regenerate proofs with this version.
+The SHA-512 derivation and the authenticated digest bytes are unchanged.
 
 ## Usage
 

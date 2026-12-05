@@ -30,7 +30,8 @@ pub struct BlockTrace {
     /// * `round_states[80]` is the working state after all 80 rounds, **before**
     ///   the feed-forward addition.
     ///
-    /// The AIR binds `round_states[80]` as the 8 public values of the proof.
+    /// The seed-chain AIR binds each commit/hash `round_states[80]` word
+    /// as four 16-bit public limbs.
     /// The verifier then reconstructs the post-feed-forward digest as
     /// `initial_state + round_states[80]` (component-wise, mod 2⁶⁴).
     pub round_states: [[u64; 8]; 81],
