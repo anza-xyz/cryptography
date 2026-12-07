@@ -26,6 +26,16 @@ SHA-512 compression function.  The outer proof envelope is then signed by the
 Ed25519 key derived from `sk_seed`, binding the proof to the key owner without
 exposing either the seed or the secret key.
 
+## Zero knowledge
+
+The STARK runs in Plonky3's zero-knowledge mode: `HidingFriPcs` over a salted
+`MerkleTreeHidingMmcs`.  Every private commitment carries random codewords and
+salted leaves, the trace is randomized before the quotient is computed, and the
+prover draws all of this from operating-system entropy, so two proofs of the
+same seed differ.  The public preprocessed trace is committed with a fixed
+public salt stream instead, because the prover and the verifier must derive the
+same commitment for it.
+
 ## Security tradeoff
 
 This is a **temporary** construction.  It does not prove `sk → pk` inside the

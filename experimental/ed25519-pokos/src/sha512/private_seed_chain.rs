@@ -2,7 +2,9 @@ use super::{
     INITIAL_STATE, Sha512Circuit, Sha512ProofSettings, Sha512SegmentChainProof, Sha512StarkConfig,
     air::{MessageAirBundle, PrivateSeedChainBlocks, Sha512RoundAir},
     deserialize_segment_chain_proof,
-    proof_api::{meets_minimum_verifier_policy, setup_config, validate_settings_for_proving},
+    proof_api::{
+        Blinding, meets_minimum_verifier_policy, setup_config, validate_settings_for_proving,
+    },
     serialize_segment_chain_proof,
 };
 use crate::{
@@ -10,7 +12,10 @@ use crate::{
     private_seed_chain::{PrivateSeedChainWitness, SegmentKind, segment_block},
 };
 use p3_field::PrimeCharacteristicRing;
-use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
+use p3_uni_stark::{
+    PreprocessedProverData, PreprocessedVerifierKey, prove_with_preprocessed, setup_preprocessed,
+    verify_with_preprocessed,
+};
 
 pub(crate) use crate::private_seed_chain::PrivateSeedChainPublic;
 
@@ -76,14 +81,10 @@ pub(crate) fn prove_private_seed_chain_with_settings(
 ) -> Result<SealedPrivateSeedChainProof, String> {
     let bundle = build_private_seed_chain_bundle(seed);
     validate_settings_for_proving(settings)?;
-    let config = setup_config(settings);
     let air = Sha512RoundAir::new(bundle.air_bundle.preprocessed.clone());
     let (preprocessed_prover_data, _) =
-        setup_preprocessed::<Sha512StarkConfig, _>(&config, &air, bundle.air_bundle.degree_bits)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                "failed to setup preprocessed data for private seed-chain proof".to_string()
-            })?;
+        setup_public_preprocessed(settings, &air, bundle.air_bundle.degree_bits)?;
+    let config = setup_config(settings, Blinding::Fresh);
     let proof = prove_with_preprocessed(
         &config,
         &air,
@@ -142,15 +143,14 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
         return false;
     }
 
-    let config = setup_config(settings);
     let air_bundle =
         Sha512Circuit::build_private_seed_chain_air_bundle(&verifier_template_blocks());
     let air = Sha512RoundAir::new(air_bundle.preprocessed.clone());
-    let Ok(Some((_, expected_vk))) =
-        setup_preprocessed::<Sha512StarkConfig, _>(&config, &air, air_bundle.degree_bits)
+    let Ok((_, expected_vk)) = setup_public_preprocessed(settings, &air, air_bundle.degree_bits)
     else {
         return false;
     };
+    let config = setup_config(settings, Blinding::Public);
 
     let public_values = public_values_from_statement(public);
     verify_with_preprocessed(
@@ -161,6 +161,27 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
         Some(&expected_vk),
     )
     .is_ok()
+}
+
+/// Commits the public preprocessed trace of `air`.
+///
+/// The commitment is salted like every other, but with [`Blinding::Public`]: the trace holds
+/// nothing secret, and the prover and the verifier must arrive at the same commitment.
+fn setup_public_preprocessed(
+    settings: Sha512ProofSettings,
+    air: &Sha512RoundAir,
+    degree_bits: usize,
+) -> Result<
+    (
+        PreprocessedProverData<Sha512StarkConfig>,
+        PreprocessedVerifierKey<Sha512StarkConfig>,
+    ),
+    String,
+> {
+    let config = setup_config(settings, Blinding::Public);
+    setup_preprocessed::<Sha512StarkConfig, _>(&config, air, degree_bits)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "failed to setup preprocessed data for private seed-chain proof".to_string())
 }
 
 fn witness_from_seed(seed: Seed) -> PrivateSeedChainWitness {
@@ -232,6 +253,7 @@ mod tests {
     use p3_field::PrimeCharacteristicRing;
     use p3_field::PrimeField32;
     use p3_matrix::Matrix;
+    use p3_uni_stark::StarkGenericConfig;
 
     fn sample_seed() -> Seed {
         [7_u8; 32]
@@ -243,6 +265,24 @@ mod tests {
         let sealed = prove_private_seed_chain(sample_seed()).unwrap();
 
         assert!(verify_private_seed_chain_statement(&sealed, bundle.public));
+    }
+
+    #[test]
+    fn config_is_zero_knowledge() {
+        let config = setup_config(Sha512ProofSettings::default(), Blinding::Fresh);
+
+        assert_eq!(config.is_zk(), 1);
+    }
+
+    #[test]
+    fn proofs_of_the_same_seed_are_randomized() {
+        let public = build_private_seed_chain_bundle(sample_seed()).public;
+        let first = prove_private_seed_chain(sample_seed()).unwrap();
+        let second = prove_private_seed_chain(sample_seed()).unwrap();
+
+        assert_ne!(first.sealed_proof, second.sealed_proof);
+        assert!(verify_private_seed_chain_statement(&first, public));
+        assert!(verify_private_seed_chain_statement(&second, public));
     }
 
     #[test]
@@ -297,26 +337,18 @@ mod tests {
     #[test]
     fn prover_and_verifier_preprocessed_commitments_match() {
         let bundle = build_private_seed_chain_bundle(sample_seed());
-        let config = setup_config(Sha512ProofSettings::default());
+        let settings = Sha512ProofSettings::default();
         let prover_air = Sha512RoundAir::new(bundle.air_bundle.preprocessed.clone());
-        let (_, prover_vk) = setup_preprocessed::<Sha512StarkConfig, _>(
-            &config,
-            &prover_air,
-            bundle.air_bundle.degree_bits,
-        )
-        .unwrap()
-        .unwrap();
+        let (_, prover_vk) =
+            setup_public_preprocessed(settings, &prover_air, bundle.air_bundle.degree_bits)
+                .unwrap();
 
         let verifier_bundle =
             Sha512Circuit::build_private_seed_chain_air_bundle(&verifier_template_blocks());
         let verifier_air = Sha512RoundAir::new(verifier_bundle.preprocessed);
-        let (_, verifier_vk) = setup_preprocessed::<Sha512StarkConfig, _>(
-            &config,
-            &verifier_air,
-            verifier_bundle.degree_bits,
-        )
-        .unwrap()
-        .unwrap();
+        let (_, verifier_vk) =
+            setup_public_preprocessed(settings, &verifier_air, verifier_bundle.degree_bits)
+                .unwrap();
 
         assert_eq!(prover_vk.commitment, verifier_vk.commitment);
     }

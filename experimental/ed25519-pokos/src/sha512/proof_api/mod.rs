@@ -2,12 +2,14 @@ use p3_challenger::{HashChallenger, SerializingChallenger32};
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
-use p3_fri::{FriParameters, TwoAdicFriPcs};
+use p3_fri::{FriParameters, HidingFriPcs};
 use p3_keccak::Keccak256Hash;
 use p3_koala_bear::KoalaBear;
-use p3_merkle_tree::MerkleTreeMmcs;
+use p3_merkle_tree::MerkleTreeHidingMmcs;
 use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
 use p3_uni_stark::{Proof, StarkConfig};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
 
 mod segment_chain;
@@ -20,12 +22,18 @@ pub type Val = KoalaBear;
 type ByteHash = Keccak256Hash;
 type FieldHash = SerializingHasher<ByteHash>;
 type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, 32>;
-type ValMmcs = MerkleTreeMmcs<Val, u8, FieldHash, MyCompress, 2, 32>;
+/// Field elements of random salt per Merkle leaf: 5 * 31 bits keeps leaves hiding at 128 bits.
+const MERKLE_SALT_ELEMS: usize = 5;
+type ValMmcs =
+    MerkleTreeHidingMmcs<Val, u8, FieldHash, MyCompress, StdRng, 2, 32, MERKLE_SALT_ELEMS>;
 type Challenge = BinomialExtensionField<Val, 4>;
 type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
 type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, 32>>;
 type Dft = Radix2DitParallel<Val>;
-type Pcs = TwoAdicFriPcs<Val, Dft, ValMmcs, ChallengeMmcs>;
+type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
+/// Random codewords appended to every committed private matrix. Hiding FRI needs at least
+/// one per extension-field coordinate to mask the batched opening.
+const NUM_RANDOM_CODEWORDS: usize = 4;
 const MIN_VERIFIER_LOG_FINAL_POLY_LEN: usize = 4;
 const MIN_VERIFIER_LOG_BLOWUP: usize = 3;
 const MIN_VERIFIER_NUM_QUERIES: usize = 2;
@@ -73,16 +81,38 @@ impl Default for Sha512ProofSettings {
     }
 }
 
+/// Where a [`Sha512StarkConfig`] draws the randomness that blinds its commitments.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Blinding {
+    /// Fresh operating-system entropy.  The prover must use this for every proof: anyone who
+    /// can predict the masks and salts can strip them and recover the witness.
+    Fresh,
+    /// A fixed, public stream.  Use it only where nothing secret is committed: verifying a
+    /// proof, and committing the public preprocessed trace, whose commitment must come out
+    /// identical on the prover and the verifier.
+    Public,
+}
+
+impl Blinding {
+    fn rng(self, stream: u64) -> StdRng {
+        match self {
+            Self::Fresh => rand::make_rng(),
+            Self::Public => StdRng::seed_from_u64(stream),
+        }
+    }
+}
+
 /// Constructs a [`Sha512StarkConfig`] from the given `settings`.
 ///
-/// Instantiates the FRI/Merkle parameters, the DFT, and the Fiat-Shamir
+/// Instantiates the hiding FRI/Merkle parameters, the DFT, and the Fiat-Shamir
 /// challenger.  Both prover and verifier must call this with identical
-/// `settings` for the proof to verify.
-pub(crate) fn setup_config(settings: Sha512ProofSettings) -> Sha512StarkConfig {
+/// `settings` for the proof to verify; `blinding` only selects where the
+/// zero-knowledge masks come from and does not affect verification.
+pub(crate) fn setup_config(settings: Sha512ProofSettings, blinding: Blinding) -> Sha512StarkConfig {
     let byte_hash = ByteHash {};
     let field_hash = FieldHash::new(byte_hash);
     let compress = MyCompress::new(byte_hash);
-    let val_mmcs = ValMmcs::new(field_hash, compress, 0);
+    let val_mmcs = ValMmcs::new(field_hash, compress, 0, blinding.rng(0));
     let challenge_mmcs = ChallengeMmcs::new(val_mmcs.clone());
     let fri_params = FriParameters {
         log_blowup: settings.log_blowup,
@@ -97,7 +127,13 @@ pub(crate) fn setup_config(settings: Sha512ProofSettings) -> Sha512StarkConfig {
         query_proof_of_work_bits: settings.query_proof_of_work_bits,
         mmcs: challenge_mmcs,
     };
-    let pcs = Pcs::new(Dft::default(), val_mmcs, fri_params);
+    let pcs = Pcs::new(
+        Dft::default(),
+        val_mmcs,
+        fri_params,
+        NUM_RANDOM_CODEWORDS,
+        blinding.rng(1),
+    );
     let challenger = Challenger::from_hasher(settings.rng_seed.to_le_bytes().to_vec(), byte_hash);
     Sha512StarkConfig::new(pcs, challenger)
 }
