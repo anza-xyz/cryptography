@@ -58,12 +58,21 @@ pub struct Sha512ProofSettings {
     pub log_blowup: usize,
     /// Log2 of FRI final polynomial length.
     pub log_final_poly_len: usize,
+    /// Log2 of the largest FRI folding arity.
+    pub max_log_arity: usize,
     /// Number of FRI queries.
     pub num_queries: usize,
     /// Commit-phase proof-of-work bits.
     pub commit_proof_of_work_bits: usize,
     /// Query-phase proof-of-work bits.
     pub query_proof_of_work_bits: usize,
+    /// Proof-of-work bits ground before the challenge that batches every opened column into
+    /// one FRI instance.  That challenge's error grows with the number of opened columns,
+    /// which is large for this AIR.
+    pub batch_proof_of_work_bits: usize,
+    /// Height of the Merkle cap sent in place of each root: `2^h` digests per commitment,
+    /// `h` fewer per authentication path.
+    pub merkle_cap_height: usize,
     /// Seed for the Fiat-Shamir transcript challenger.
     pub rng_seed: u64,
 }
@@ -73,9 +82,12 @@ impl Default for Sha512ProofSettings {
         Self {
             log_blowup: 3,
             log_final_poly_len: 5,
+            max_log_arity: 1,
             num_queries: 28,
             commit_proof_of_work_bits: 16,
             query_proof_of_work_bits: 16,
+            batch_proof_of_work_bits: 0,
+            merkle_cap_height: 0,
             rng_seed: 1,
         }
     }
@@ -112,21 +124,13 @@ pub(crate) fn setup_config(settings: Sha512ProofSettings, blinding: Blinding) ->
     let byte_hash = ByteHash {};
     let field_hash = FieldHash::new(byte_hash);
     let compress = MyCompress::new(byte_hash);
-    let val_mmcs = ValMmcs::new(field_hash, compress, 0, blinding.rng(0));
-    let challenge_mmcs = ChallengeMmcs::new(val_mmcs.clone());
-    let fri_params = FriParameters {
-        log_blowup: settings.log_blowup,
-        log_final_poly_len: settings.log_final_poly_len,
-        max_log_arity: 1,
-        num_queries: settings.num_queries,
-        // The challenge that batches the openings has error about k/|EF| for k opened
-        // (column, point) pairs. With |EF| near 2^124 that stays well below the default
-        // settings' query-phase error at this trace width, so no grinding is needed.
-        batch_proof_of_work_bits: 0,
-        commit_proof_of_work_bits: settings.commit_proof_of_work_bits,
-        query_proof_of_work_bits: settings.query_proof_of_work_bits,
-        mmcs: challenge_mmcs,
-    };
+    let val_mmcs = ValMmcs::new(
+        field_hash,
+        compress,
+        settings.merkle_cap_height,
+        blinding.rng(0),
+    );
+    let fri_params = fri_parameters(settings, ChallengeMmcs::new(val_mmcs.clone()));
     let pcs = Pcs::new(
         Dft::default(),
         val_mmcs,
@@ -136,6 +140,19 @@ pub(crate) fn setup_config(settings: Sha512ProofSettings, blinding: Blinding) ->
     );
     let challenger = Challenger::from_hasher(settings.rng_seed.to_le_bytes().to_vec(), byte_hash);
     Sha512StarkConfig::new(pcs, challenger)
+}
+
+fn fri_parameters<M>(settings: Sha512ProofSettings, mmcs: M) -> FriParameters<M> {
+    FriParameters {
+        log_blowup: settings.log_blowup,
+        log_final_poly_len: settings.log_final_poly_len,
+        max_log_arity: settings.max_log_arity,
+        num_queries: settings.num_queries,
+        batch_proof_of_work_bits: settings.batch_proof_of_work_bits,
+        commit_proof_of_work_bits: settings.commit_proof_of_work_bits,
+        query_proof_of_work_bits: settings.query_proof_of_work_bits,
+        mmcs,
+    }
 }
 
 /// Returns `true` if `settings` satisfy all minimum security thresholds the
