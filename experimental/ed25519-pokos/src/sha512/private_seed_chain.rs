@@ -2,15 +2,22 @@ use super::{
     INITIAL_STATE, Sha512Circuit, Sha512ProofSettings, Sha512SegmentChainProof, Sha512StarkConfig,
     air::{MessageAirBundle, PrivateSeedChainBlocks, Sha512RoundAir},
     deserialize_segment_chain_proof,
-    proof_api::{meets_minimum_verifier_policy, setup_config, validate_settings_for_proving},
+    proof_api::{
+        Blinding, meets_minimum_verifier_policy, setup_config, validate_settings_for_proving,
+    },
     serialize_segment_chain_proof,
 };
 use crate::{
     Seed, derive_secret_key_material,
     private_seed_chain::{PrivateSeedChainWitness, SegmentKind, segment_block},
 };
+use p3_air::BaseAir;
 use p3_field::PrimeCharacteristicRing;
-use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
+use p3_symmetric::MerkleCap;
+use p3_uni_stark::{
+    PreprocessedProverData, PreprocessedVerifierKey, prove_with_preprocessed, setup_preprocessed,
+    verify_with_preprocessed,
+};
 
 pub(crate) use crate::private_seed_chain::PrivateSeedChainPublic;
 
@@ -51,12 +58,12 @@ pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBun
     }
 }
 
-/// Proves the private seed chain for `seed` using the default [`Sha512ProofSettings`].
+/// Proves the private seed chain for `seed` using [`Sha512ProofSettings::active`].
 ///
 /// Returns a [`SealedPrivateSeedChainProof`] on success, or a string error if
 /// the prover fails or the settings fail policy validation.
 pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedChainProof, String> {
-    prove_private_seed_chain_with_settings(seed, Sha512ProofSettings::default())
+    prove_private_seed_chain_with_settings(seed, Sha512ProofSettings::active())
 }
 
 /// Proves the private seed chain for `seed` with explicit `settings`.
@@ -68,22 +75,18 @@ pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedCh
 /// The resulting [`SealedPrivateSeedChainProof`] contains only the Plonky3
 /// proof bytes and the settings.  The preprocessed commitment is embedded
 /// inside the Plonky3 proof structure and is validated implicitly during
-/// verification: the verifier independently reconstructs the expected VK from
-/// `verifier_template_blocks()` and passes it to `verify_with_preprocessed`.
+/// verification: the verifier takes the expected VK from `expected_preprocessed_vk`
+/// and passes it to `verify_with_preprocessed`.
 pub(crate) fn prove_private_seed_chain_with_settings(
     seed: Seed,
     settings: Sha512ProofSettings,
 ) -> Result<SealedPrivateSeedChainProof, String> {
     let bundle = build_private_seed_chain_bundle(seed);
     validate_settings_for_proving(settings)?;
-    let config = setup_config(settings);
     let air = Sha512RoundAir::new(bundle.air_bundle.preprocessed.clone());
     let (preprocessed_prover_data, _) =
-        setup_preprocessed::<Sha512StarkConfig, _>(&config, &air, bundle.air_bundle.degree_bits)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                "failed to setup preprocessed data for private seed-chain proof".to_string()
-            })?;
+        setup_public_preprocessed(settings, &air, bundle.air_bundle.degree_bits)?;
+    let config = setup_config(settings, Blinding::Fresh);
     let proof = prove_with_preprocessed(
         &config,
         &air,
@@ -96,23 +99,19 @@ pub(crate) fn prove_private_seed_chain_with_settings(
     Ok(SealedPrivateSeedChainProof { sealed_proof })
 }
 
-/// Verifies a sealed seed-chain proof against `public` using the default settings.
+/// Verifies a sealed seed-chain proof against `public` using [`Sha512ProofSettings::active`].
 ///
 /// Returns `true` if and only if:
 /// - the proof deserializes successfully,
-/// - the proof was produced with the default [`Sha512ProofSettings`],
-/// - the verifier's independently reconstructed preprocessed VK (from
+/// - the proof was produced with [`Sha512ProofSettings::active`],
+/// - the verifier's expected preprocessed VK (pinned, or rebuilt from
 ///   zero-payload template blocks) matches the commitment in the proof, and
 /// - the Plonky3 STARK proof is valid for the given public values.
 pub(crate) fn verify_private_seed_chain_statement(
     bundle: &SealedPrivateSeedChainProof,
     public: PrivateSeedChainPublic,
 ) -> bool {
-    verify_private_seed_chain_statement_with_settings(
-        bundle,
-        public,
-        Sha512ProofSettings::default(),
-    )
+    verify_private_seed_chain_statement_with_settings(bundle, public, Sha512ProofSettings::active())
 }
 
 /// Verifies a sealed seed-chain proof against `public` with explicit `settings`.
@@ -123,8 +122,8 @@ pub(crate) fn verify_private_seed_chain_statement(
 /// - the Plonky3 verifier rejects the proof.
 ///
 /// The preprocessed commitment check is performed inside Plonky3: the verifier
-/// reconstructs the expected VK from `verifier_template_blocks()` (zero-payload
-/// blocks with the correct domain structure) and passes it to
+/// takes the expected VK from `expected_preprocessed_vk` (the pinned root for the
+/// default settings, otherwise a commitment to `verifier_template_blocks()`) and passes it to
 /// `verify_with_preprocessed`, which enforces that the prover's committed
 /// preprocessed trace matches.
 pub(crate) fn verify_private_seed_chain_statement_with_settings(
@@ -142,15 +141,13 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
         return false;
     }
 
-    let config = setup_config(settings);
     let air_bundle =
         Sha512Circuit::build_private_seed_chain_air_bundle(&verifier_template_blocks());
     let air = Sha512RoundAir::new(air_bundle.preprocessed.clone());
-    let Ok(Some((_, expected_vk))) =
-        setup_preprocessed::<Sha512StarkConfig, _>(&config, &air, air_bundle.degree_bits)
-    else {
+    let Ok(expected_vk) = expected_preprocessed_vk(settings, &air, air_bundle.degree_bits) else {
         return false;
     };
+    let config = setup_config(settings, Blinding::Public);
 
     let public_values = public_values_from_statement(public);
     verify_with_preprocessed(
@@ -161,6 +158,54 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
         Some(&expected_vk),
     )
     .is_ok()
+}
+
+/// Merkle root of the preprocessed trace committed under the default [`Sha512ProofSettings`].
+///
+/// Committing it takes gigabytes at the default blowup, so the verifier uses this pinned value
+/// instead.  `pinned_preprocessed_root_matches_commitment` recomputes it; run it whenever
+/// `pinned_root_inputs_are_unchanged` fails, or after a change to the commitment scheme.
+const DEFAULT_PREPROCESSED_ROOT: [u8; 32] = [
+    0xa7, 0x4d, 0xbb, 0x4e, 0x0f, 0x88, 0xfc, 0x44, 0xc2, 0x73, 0x4d, 0x62, 0x8a, 0xf3, 0x00, 0x1e,
+    0x90, 0x53, 0x27, 0x47, 0x8c, 0xae, 0x0a, 0x24, 0x90, 0xb6, 0xec, 0xca, 0xde, 0x9b, 0x1f, 0xdd,
+];
+
+/// The verifying key for the public preprocessed trace of `air` under `settings`.
+fn expected_preprocessed_vk(
+    settings: Sha512ProofSettings,
+    air: &Sha512RoundAir,
+    degree_bits: usize,
+) -> Result<PreprocessedVerifierKey<Sha512StarkConfig>, String> {
+    if settings != Sha512ProofSettings::default() {
+        return setup_public_preprocessed(settings, air, degree_bits).map(|(_, vk)| vk);
+    }
+    Ok(PreprocessedVerifierKey {
+        width: air.preprocessed_width(),
+        // Zero-knowledge mode commits the trace over a domain twice its height.
+        degree_bits: degree_bits + 1,
+        commitment: MerkleCap::new(vec![DEFAULT_PREPROCESSED_ROOT]),
+    })
+}
+
+/// Commits the public preprocessed trace of `air`.
+///
+/// The commitment is salted like every other, but with [`Blinding::Public`]: the trace holds
+/// nothing secret, and the prover and the verifier must arrive at the same commitment.
+fn setup_public_preprocessed(
+    settings: Sha512ProofSettings,
+    air: &Sha512RoundAir,
+    degree_bits: usize,
+) -> Result<
+    (
+        PreprocessedProverData<Sha512StarkConfig>,
+        PreprocessedVerifierKey<Sha512StarkConfig>,
+    ),
+    String,
+> {
+    let config = setup_config(settings, Blinding::Public);
+    setup_preprocessed::<Sha512StarkConfig, _>(&config, air, degree_bits)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "failed to setup preprocessed data for private seed-chain proof".to_string())
 }
 
 fn witness_from_seed(seed: Seed) -> PrivateSeedChainWitness {
@@ -202,7 +247,7 @@ pub(crate) fn public_values_from_statement(
     values
 }
 
-fn verifier_template_blocks() -> PrivateSeedChainBlocks {
+pub(super) fn verifier_template_blocks() -> PrivateSeedChainBlocks {
     let zero = [0_u8; 32];
     PrivateSeedChainBlocks {
         commit: segment_block(SegmentKind::Commit, zero),
@@ -232,6 +277,8 @@ mod tests {
     use p3_field::PrimeCharacteristicRing;
     use p3_field::PrimeField32;
     use p3_matrix::Matrix;
+    use p3_uni_stark::StarkGenericConfig;
+    use sha2::Digest;
 
     fn sample_seed() -> Seed {
         [7_u8; 32]
@@ -243,6 +290,84 @@ mod tests {
         let sealed = prove_private_seed_chain(sample_seed()).unwrap();
 
         assert!(verify_private_seed_chain_statement(&sealed, bundle.public));
+    }
+
+    #[test]
+    #[ignore = "proving under the default settings needs about 11 GB; run with --ignored"]
+    fn default_settings_round_trip() {
+        let settings = Sha512ProofSettings::default();
+        let public = build_private_seed_chain_bundle(sample_seed()).public;
+        let sealed = prove_private_seed_chain_with_settings(sample_seed(), settings).unwrap();
+
+        assert!(verify_private_seed_chain_statement_with_settings(
+            &sealed, public, settings
+        ));
+    }
+
+    #[test]
+    #[ignore = "committing under the default settings needs about 5 GB; run with --ignored"]
+    fn pinned_preprocessed_root_matches_commitment() {
+        let settings = Sha512ProofSettings::default();
+        let bundle =
+            Sha512Circuit::build_private_seed_chain_air_bundle(&verifier_template_blocks());
+        let air = Sha512RoundAir::new(bundle.preprocessed);
+        let (_, computed) = setup_public_preprocessed(settings, &air, bundle.degree_bits).unwrap();
+        let pinned = expected_preprocessed_vk(settings, &air, bundle.degree_bits).unwrap();
+
+        assert_eq!(computed.width, pinned.width);
+        assert_eq!(computed.degree_bits, pinned.degree_bits);
+        assert_eq!(
+            computed.commitment,
+            pinned.commitment,
+            "update DEFAULT_PREPROCESSED_ROOT to {:?}",
+            computed.commitment.roots()
+        );
+    }
+
+    /// SHA-512 prefix of the inputs `DEFAULT_PREPROCESSED_ROOT` was computed from.
+    const PINNED_ROOT_INPUTS_DIGEST: [u8; 16] = [
+        0x85, 0x46, 0x54, 0xa8, 0xa0, 0x09, 0x77, 0x64, 0x5d, 0x88, 0x15, 0x1b, 0x9c, 0x97, 0xcf,
+        0x50,
+    ];
+
+    #[test]
+    fn pinned_root_inputs_are_unchanged() {
+        let preprocessed =
+            Sha512Circuit::build_private_seed_chain_air_bundle(&verifier_template_blocks())
+                .preprocessed;
+        let mut hasher = sha2::Sha512::new();
+        for value in &preprocessed.values {
+            hasher.update(value.as_canonical_u32().to_le_bytes());
+        }
+        hasher.update(bincode::serialize(&Sha512ProofSettings::default()).unwrap());
+        let digest = hasher.finalize();
+
+        assert_eq!(
+            digest[..16],
+            PINNED_ROOT_INPUTS_DIGEST,
+            "the AIR or the default settings changed: run \
+             pinned_preprocessed_root_matches_commitment and update both pinned values \
+             (new digest prefix {:02x?})",
+            &digest[..16]
+        );
+    }
+
+    #[test]
+    fn config_is_zero_knowledge() {
+        let config = setup_config(Sha512ProofSettings::default(), Blinding::Fresh);
+
+        assert_eq!(config.is_zk(), 1);
+    }
+
+    #[test]
+    fn proofs_of_the_same_seed_are_randomized() {
+        let public = build_private_seed_chain_bundle(sample_seed()).public;
+        let first = prove_private_seed_chain(sample_seed()).unwrap();
+        let second = prove_private_seed_chain(sample_seed()).unwrap();
+
+        assert_ne!(first.sealed_proof, second.sealed_proof);
+        assert!(verify_private_seed_chain_statement(&first, public));
+        assert!(verify_private_seed_chain_statement(&second, public));
     }
 
     #[test]
@@ -297,26 +422,18 @@ mod tests {
     #[test]
     fn prover_and_verifier_preprocessed_commitments_match() {
         let bundle = build_private_seed_chain_bundle(sample_seed());
-        let config = setup_config(Sha512ProofSettings::default());
+        let settings = Sha512ProofSettings::default();
         let prover_air = Sha512RoundAir::new(bundle.air_bundle.preprocessed.clone());
-        let (_, prover_vk) = setup_preprocessed::<Sha512StarkConfig, _>(
-            &config,
-            &prover_air,
-            bundle.air_bundle.degree_bits,
-        )
-        .unwrap()
-        .unwrap();
+        let (_, prover_vk) =
+            setup_public_preprocessed(settings, &prover_air, bundle.air_bundle.degree_bits)
+                .unwrap();
 
         let verifier_bundle =
             Sha512Circuit::build_private_seed_chain_air_bundle(&verifier_template_blocks());
         let verifier_air = Sha512RoundAir::new(verifier_bundle.preprocessed);
-        let (_, verifier_vk) = setup_preprocessed::<Sha512StarkConfig, _>(
-            &config,
-            &verifier_air,
-            verifier_bundle.degree_bits,
-        )
-        .unwrap()
-        .unwrap();
+        let (_, verifier_vk) =
+            setup_public_preprocessed(settings, &verifier_air, verifier_bundle.degree_bits)
+                .unwrap();
 
         assert_eq!(prover_vk.commitment, verifier_vk.commitment);
     }
