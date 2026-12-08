@@ -2,14 +2,13 @@
 ///
 /// `BlockTrace` captures every intermediate value produced during the compression of a
 /// single 128-byte message block.  It is produced by [`crate::sha512::Sha512Circuit::compress_block`]
-/// and consumed by [`crate::sha512::Sha512Circuit::build_plonky3_air_trace`] to populate
-/// the AIR witness matrix.
+/// and consumed by the AIR trace builder to populate the witness matrix.
 ///
 /// ## Lifecycle
 ///
-/// 1. The prover calls `compress_block` to obtain a `BlockTrace`.
-/// 2. The `BlockTrace` is passed to `build_plonky3_air_trace`, which lays out all witness
-///    columns (working state words, limb decompositions, carry bits, etc.).
+/// 1. The prover calls `compress_block` to obtain a `BlockTrace` for each segment.
+/// 2. The trace builder lays each one out as witness columns (bit decompositions, limbs,
+///    the schedule pipeline, carry bits).
 /// 3. The resulting [`p3_matrix::dense::RowMajorMatrix`] is handed to the Plonky3 prover.
 ///
 /// ## Verification without a STARK

@@ -177,9 +177,7 @@ fn blocks_from_witness(witness: PrivateSeedChainWitness) -> PrivateSeedChainBloc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sha512::air::{PRIVATE_SEED_LIMB_BASE_FOR_TESTS, PRIVATE_SK_LIMB_BASE_FOR_TESTS};
     use p3_field::PrimeField32;
-    use p3_matrix::Matrix;
     use p3_uni_stark::StarkGenericConfig;
 
     fn sample_seed() -> Seed {
@@ -195,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "proving under the default settings needs about 5 GB; run with --ignored"]
+    #[ignore = "proving under the default settings needs about 3 GB; run with --ignored"]
     fn default_settings_round_trip() {
         let settings = Sha512ProofSettings::default();
         let public = build_private_seed_chain_bundle(sample_seed()).public;
@@ -289,35 +287,6 @@ mod tests {
         }
 
         assert_eq!(digest, bundle.public.hash_of_sk);
-    }
-
-    #[test]
-    fn main_trace_carries_private_seed_and_sk_words() {
-        let bundle = build_private_seed_chain_bundle(sample_seed());
-        let main = &bundle.air_bundle.main;
-        let row = main.row_slice(0).unwrap();
-
-        let seed = sample_seed();
-        for (word_idx, bytes) in seed.as_chunks::<8>().0.iter().enumerate() {
-            let expected_seed = u64::from_be_bytes(*bytes);
-            let expected_sk = u64::from_be_bytes(
-                bundle.blocks.hash_sk[32 + word_idx * 8..40 + word_idx * 8]
-                    .try_into()
-                    .unwrap(),
-            );
-            let mut actual_seed = 0_u64;
-            let mut actual_sk = 0_u64;
-            for limb in 0..4 {
-                actual_seed |= u64::from(
-                    row[PRIVATE_SEED_LIMB_BASE_FOR_TESTS + word_idx * 4 + limb].as_canonical_u32(),
-                ) << (16 * limb);
-                actual_sk |= u64::from(
-                    row[PRIVATE_SK_LIMB_BASE_FOR_TESTS + word_idx * 4 + limb].as_canonical_u32(),
-                ) << (16 * limb);
-            }
-            assert_eq!(actual_seed, expected_seed);
-            assert_eq!(actual_sk, expected_sk);
-        }
     }
 
     #[test]

@@ -11,8 +11,8 @@ use super::trace::BlockTrace;
 ///    a single 128-byte block compression and records every intermediate value in a
 ///    [`BlockTrace`], which is the prover's witness.
 ///
-/// 2. **AIR trace generation** — [`build_plonky3_air_trace`](Sha512Circuit::build_plonky3_air_trace)
-///    converts a `BlockTrace` into the column matrix consumed by Plonky3.
+/// 2. **AIR trace generation** — `build_private_seed_chain_air_bundle` lays the
+///    `BlockTrace` of each segment out as the column matrix consumed by Plonky3.
 ///
 /// This crate no longer exposes a generic public SHA-512 API; the active consumer is the
 /// internal PoKOS seed-chain proof path.
@@ -36,8 +36,7 @@ impl Sha512Circuit {
     /// * `round_states` — working state at each of the 81 boundaries (before round 0
     ///   through after round 79).
     ///
-    /// The `BlockTrace` is the prover's witness and is consumed by
-    /// [`build_plonky3_air_trace`](Sha512Circuit::build_plonky3_air_trace).
+    /// The `BlockTrace` is the prover's witness and is consumed by the AIR trace builder.
     pub fn compress_block(state: &[u64; 8], block: &[u8; 128]) -> BlockTrace {
         let mut words = [0_u64; 80];
         for (i, chunk) in block.as_chunks::<8>().0.iter().enumerate() {

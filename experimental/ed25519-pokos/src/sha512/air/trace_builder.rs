@@ -1,232 +1,164 @@
-use p3_field::{PrimeCharacteristicRing, PrimeField32};
+//! Fills the trace columns of one SHA-512 compression from its [`BlockTrace`].
+
+use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
 use super::columns::{
-    AIR_WIDTH, BIT_A_BASE, BIT_B_BASE, BIT_C_BASE, BIT_E_BASE, BIT_F_BASE, BIT_G_BASE,
-    CARRY_A_BASE, CARRY_E_BASE, CARRY_T1_BASE, CARRY_T2_BASE, LAG_COUNT, LAG_LIMB_BASE,
-    LIMBS_PER_WORD, RANGE_BITS_PER_SOURCE, RANGE_SOURCES, SCHED_CARRY_BASE, WORD_A, WORD_B, WORD_C,
-    WORD_CH, WORD_E, WORD_F, WORD_G, WORD_MAJ, WORD_SIGMA0, WORD_SIGMA1, WORD_T1, WORD_T2, WORD_W,
-    carry_bit_col, carry_bit_width, lag_limb_col, limb_col, private_seed_limb_col,
-    private_sk_limb_col, range_bit_col, range_source_col,
+    AIR_WIDTH, BIT_A_BASE, BIT_B_BASE, BIT_E_BASE, BIT_F_BASE, BIT_W_BASE, CARRY_A_BIT_BASE,
+    CARRY_E_BIT_BASE, CARRY_SCHED_BIT_BASE, LIMB_BITS, LIMB_C, LIMB_CH, LIMB_D, LIMB_G, LIMB_H,
+    LIMB_MAJ, LIMBS_PER_WORD, PAYLOAD_WORDS, ROUND_CARRY_BITS, SCHED_CARRY_BITS,
+    SCHED_STAGE_SMALL_SIGMA0, SCHED_STAGE_SMALL_SIGMA1, SCHED_STAGE_WORD, SCHED_STAGES, WORD_BITS,
+    feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
-use super::columns::{LAG1_BIT_BASE, LAG14_BIT_BASE};
+use crate::FIXED_BLOCK_WORDS;
+use crate::sha512::constants::{INITIAL_STATE, K};
+use crate::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use crate::sha512::trace::BlockTrace;
+
+/// One trace row.
+pub(super) type Row = [KoalaBear; AIR_WIDTH];
+
+/// The limbs of a word, or of an unreduced limb-wise sum of words.
+type Limbs = [u32; LIMBS_PER_WORD];
+
+/// Number of SHA-512 rounds; also the row of a segment that holds the final state.
+pub(super) const ROUNDS: usize = K.len();
 
 /// The 16-bit limbs of `value` as field elements, least significant first.
 pub(crate) fn word_limbs(value: u64) -> [KoalaBear; LIMBS_PER_WORD] {
-    u64_to_limbs(value).map(KoalaBear::from_u16)
+    limbs(value).map(KoalaBear::from_u32)
 }
 
-pub(super) fn set_word_limbs(row: &mut [KoalaBear; AIR_WIDTH], word: usize, value: u64) {
-    for (i, limb) in word_limbs(value).into_iter().enumerate() {
-        row[limb_col(word, i)] = limb;
-    }
-}
-
-pub(super) fn set_lag_words(row: &mut [KoalaBear; AIR_WIDTH], lags: &[u64; LAG_COUNT]) {
-    for (lag, value) in lags.iter().copied().enumerate() {
-        let limbs = u64_to_limbs(value);
-        for (limb, limb_value) in limbs.into_iter().enumerate() {
-            row[lag_limb_col(lag, limb)] = KoalaBear::from_u16(limb_value);
-        }
-    }
-}
-
-pub(super) fn set_carries(
-    row: &mut [KoalaBear; AIR_WIDTH],
-    base: usize,
-    carries: [u16; LIMBS_PER_WORD],
-) {
-    for (i, carry) in carries.into_iter().enumerate() {
-        row[base + i] = KoalaBear::from_u16(carry);
-    }
-}
-
-pub(super) fn set_range_bits(row: &mut [KoalaBear; AIR_WIDTH]) {
-    for source in 0..RANGE_SOURCES {
-        let value_col = range_source_col(source);
-        let x = row[value_col].as_canonical_u32();
-        for bit in 0..RANGE_BITS_PER_SOURCE {
-            row[range_bit_col(source, bit)] = KoalaBear::from_bool(((x >> bit) & 1) == 1);
-        }
-    }
-}
-
-pub(super) fn set_carry_bits(row: &mut [KoalaBear; AIR_WIDTH]) {
-    for carry_col in CARRY_T1_BASE..LAG_LIMB_BASE {
-        let width = carry_bit_width(carry_col);
-        let x = row[carry_col].as_canonical_u32();
-        for bit in 0..width {
-            row[carry_bit_col(carry_col, bit)] = KoalaBear::from_bool(((x >> bit) & 1) == 1);
-        }
-    }
-    for carry_col in SCHED_CARRY_BASE..BIT_A_BASE {
-        let width = carry_bit_width(carry_col);
-        let x = row[carry_col].as_canonical_u32();
-        for bit in 0..width {
-            row[carry_bit_col(carry_col, bit)] = KoalaBear::from_bool(((x >> bit) & 1) == 1);
-        }
-    }
-}
-
-pub(super) fn advance_lags(lags: &mut [u64; LAG_COUNT], word: u64) {
-    for i in (1..LAG_COUNT).rev() {
-        lags[i] = lags[i - 1];
-    }
-    lags[0] = word;
-}
-
-pub(super) fn seed_padding_helpers(row: &mut [KoalaBear; AIR_WIDTH]) {
-    let h = decode_word_from_inline(row, 7);
-    let d = decode_word_from_inline(row, 3);
-
-    let t1 = h;
-    let t2 = 0_u64;
-    let (_, carry_t1) = add_with_carries_5(h, 0, 0, 0, 0);
-    let (_, carry_t2) = add_with_carries_2(0, 0);
-    let (_, carry_a) = add_with_carries_2(t1, t2);
-    let (_, carry_e) = add_with_carries_2(d, t1);
-
-    set_word_limbs(row, WORD_W, 0);
-    set_word_limbs(row, WORD_SIGMA0, 0);
-    set_word_limbs(row, WORD_SIGMA1, 0);
-    set_word_limbs(row, WORD_CH, 0);
-    set_word_limbs(row, WORD_MAJ, 0);
-    set_word_limbs(row, WORD_T1, t1);
-    set_word_limbs(row, WORD_T2, 0);
-    set_helper_bits(row);
-
-    set_carries(row, CARRY_T1_BASE, carry_t1);
-    set_carries(row, CARRY_T2_BASE, carry_t2);
-    set_carries(row, CARRY_A_BASE, carry_a);
-    set_carries(row, CARRY_E_BASE, carry_e);
-    set_carries(row, SCHED_CARRY_BASE, [0; LIMBS_PER_WORD]);
-}
-
-pub(super) fn set_helper_bits(row: &mut [KoalaBear; AIR_WIDTH]) {
-    for (word, base) in [
-        (WORD_A, BIT_A_BASE),
-        (WORD_B, BIT_B_BASE),
-        (WORD_C, BIT_C_BASE),
-        (WORD_E, BIT_E_BASE),
-        (WORD_F, BIT_F_BASE),
-        (WORD_G, BIT_G_BASE),
-    ] {
-        let value = decode_word_from_inline(row, word);
-        for i in 0..64 {
-            row[base + i] = KoalaBear::from_bool(((value >> i) & 1) == 1);
-        }
-    }
-}
-
-pub(super) fn set_lag_sigma_bits(row: &mut [KoalaBear; AIR_WIDTH], lags: &[u64; LAG_COUNT]) {
-    for i in 0..64 {
-        row[LAG1_BIT_BASE + i] = KoalaBear::from_bool(((lags[1] >> i) & 1) == 1);
-        row[LAG14_BIT_BASE + i] = KoalaBear::from_bool(((lags[14] >> i) & 1) == 1);
-    }
-}
-
-pub(super) fn set_private_seed_chain_words(
-    row: &mut [KoalaBear; AIR_WIDTH],
-    seed_words: [u64; 4],
-    sk_words: [u64; 4],
-) {
-    for word in 0..4 {
-        let seed_limbs = u64_to_limbs(seed_words[word]);
-        let sk_limbs = u64_to_limbs(sk_words[word]);
-        for limb in 0..LIMBS_PER_WORD {
-            row[private_seed_limb_col(word, limb)] = KoalaBear::from_u16(seed_limbs[limb]);
-            row[private_sk_limb_col(word, limb)] = KoalaBear::from_u16(sk_limbs[limb]);
-        }
-    }
-}
-
-pub(super) fn set_private_seed_chain_derive_final_carries(
-    row: &mut [KoalaBear; AIR_WIDTH],
-    derive_round_state: [u64; 8],
-    initial_state: [u64; 8],
-) {
-    for (word_idx, carry_base) in [
-        (0_usize, CARRY_T1_BASE),
-        (1_usize, CARRY_T2_BASE),
-        (2_usize, CARRY_A_BASE),
-        (3_usize, CARRY_E_BASE),
-    ] {
-        let (_, carries) =
-            add_with_carries_2(derive_round_state[word_idx], initial_state[word_idx]);
-        set_carries(row, carry_base, carries);
-    }
-    set_carry_bits(row);
-}
-
-fn u64_to_limbs(value: u64) -> [u16; LIMBS_PER_WORD] {
-    [
-        (value & 0xffff) as u16,
-        ((value >> 16) & 0xffff) as u16,
-        ((value >> 32) & 0xffff) as u16,
-        ((value >> 48) & 0xffff) as u16,
-    ]
-}
-
-fn decode_word_from_inline(row: &[KoalaBear; AIR_WIDTH], word: usize) -> u64 {
-    let mut out = 0_u64;
-    for limb in 0..LIMBS_PER_WORD {
-        let x = row[limb_col(word, limb)].as_canonical_u32();
-        out |= u64::from(x) << (16 * limb);
-    }
-    out
-}
-
-pub(super) fn add_with_carries_2(a: u64, b: u64) -> (u64, [u16; LIMBS_PER_WORD]) {
-    add_with_carries(&[u64_to_limbs(a), u64_to_limbs(b)])
-}
-
-pub(super) fn add_with_carries_4(a: u64, b: u64, c: u64, d: u64) -> (u64, [u16; LIMBS_PER_WORD]) {
-    add_with_carries(&[
-        u64_to_limbs(a),
-        u64_to_limbs(b),
-        u64_to_limbs(c),
-        u64_to_limbs(d),
-    ])
-}
-
-pub(super) fn add_with_carries_5(
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64,
-    e: u64,
-) -> (u64, [u16; LIMBS_PER_WORD]) {
-    add_with_carries(&[
-        u64_to_limbs(a),
-        u64_to_limbs(b),
-        u64_to_limbs(c),
-        u64_to_limbs(d),
-        u64_to_limbs(e),
-    ])
-}
-
-/// Limb-wise addition of `operands` with carry propagation.
+/// Writes one compression into `rows`: a row per round, then the row of the final state.
 ///
-/// Returns `(sum mod 2^64, per-limb carries)`.  Each carry is the value carried
-/// into the next 16-bit limb after summing all operand limbs at that position.
-fn add_with_carries(operands: &[[u16; LIMBS_PER_WORD]]) -> (u64, [u16; LIMBS_PER_WORD]) {
-    let mut out = [0_u16; LIMBS_PER_WORD];
-    let mut carries = [0_u16; LIMBS_PER_WORD];
-    let mut carry = 0_u32;
+/// Row `i` holds the working state before round `i`, and for a round row also `W[i]`, the
+/// carries of the round's two additions and the carries of the schedule reduction that
+/// yields `W[i + 1]`.  Every row holds the schedule pipeline as it stands before the round.
+pub(super) fn write_compression(rows: &mut [Row], trace: &BlockTrace) {
+    // The pipeline holds nothing meaningful before the first round, and nothing reads it
+    // until sixteen rows have flushed it.
+    let mut pipeline = [Limbs::default(); SCHED_STAGES];
 
-    for i in 0..LIMBS_PER_WORD {
-        let sum: u32 = operands.iter().map(|o| u32::from(o[i])).sum::<u32>() + carry;
-        out[i] = (sum & 0xffff) as u16;
-        carry = sum >> 16;
-        carries[i] = carry as u16;
+    for (i, row) in rows.iter_mut().enumerate().take(ROUNDS + 1) {
+        let [a, b, c, d, e, f, g, h] = trace.round_states[i];
+        let majority = maj(a, b, c);
+        let choose = ch(e, f, g);
+
+        set_bits(row, BIT_A_BASE, a);
+        set_bits(row, BIT_B_BASE, b);
+        set_bits(row, BIT_E_BASE, e);
+        set_bits(row, BIT_F_BASE, f);
+        for (word, value) in [
+            (LIMB_C, c),
+            (LIMB_D, d),
+            (LIMB_G, g),
+            (LIMB_H, h),
+            (LIMB_MAJ, majority),
+            (LIMB_CH, choose),
+        ] {
+            set_limbs(row, limb_col(word, 0), limbs(value));
+        }
+        for (stage, sum) in pipeline.into_iter().enumerate() {
+            set_limbs(row, sched_col(stage, 0), sum);
+        }
+        if i == ROUNDS {
+            break;
+        }
+
+        let word = trace.words[i];
+        set_bits(row, BIT_W_BASE, word);
+
+        let t1 = sum([h, big_sigma1(e), choose, K[i], word].map(limbs));
+        let next_e = sum([limbs(d), t1]);
+        let next_a = sum([t1, limbs(big_sigma0(a)), limbs(majority)]);
+        set_carry_bits(row, CARRY_A_BIT_BASE, ROUND_CARRY_BITS, carries(next_a));
+        set_carry_bits(row, CARRY_E_BIT_BASE, ROUND_CARRY_BITS, carries(next_e));
+
+        // The next row takes its `W` from the recurrence once the block words run out.
+        if (FIXED_BLOCK_WORDS..ROUNDS).contains(&(i + 1)) {
+            let next_word = pipeline[SCHED_STAGES - 1];
+            set_carry_bits(
+                row,
+                CARRY_SCHED_BIT_BASE,
+                SCHED_CARRY_BITS,
+                carries(next_word),
+            );
+        }
+
+        pipeline = advance_pipeline(pipeline, word);
     }
-
-    (limbs_to_u64(out), carries)
 }
 
-fn limbs_to_u64(limbs: [u16; LIMBS_PER_WORD]) -> u64 {
-    u64::from(limbs[0])
-        | (u64::from(limbs[1]) << 16)
-        | (u64::from(limbs[2]) << 32)
-        | (u64::from(limbs[3]) << 48)
+/// Writes `words` into the payload register of `row`.
+pub(super) fn write_payload(row: &mut Row, words: [u64; PAYLOAD_WORDS]) {
+    for (word, value) in words.into_iter().enumerate() {
+        set_limbs(row, payload_col(word, 0), limbs(value));
+    }
+}
+
+/// Writes the carries of the feed-forward addition `state + initial state` into `row`, the
+/// final row of the derive segment.  The sum's first [`PAYLOAD_WORDS`] words are `sk_seed`.
+pub(super) fn write_feed_forward_carries(row: &mut Row, state: [u64; 8]) {
+    for word in 0..PAYLOAD_WORDS {
+        let carries = carries(sum([state[word], INITIAL_STATE[word]].map(limbs)));
+        for (limb, carry) in carries.into_iter().enumerate() {
+            row[feed_forward_carry_col(word, limb)] = KoalaBear::from_u32(carry);
+        }
+    }
+}
+
+/// The schedule pipeline one row later, after a row whose message word is `word`.
+fn advance_pipeline(pipeline: [Limbs; SCHED_STAGES], word: u64) -> [Limbs; SCHED_STAGES] {
+    core::array::from_fn(|stage| {
+        if stage == 0 {
+            return limbs(word);
+        }
+        let carried = pipeline[stage - 1];
+        match stage {
+            SCHED_STAGE_SMALL_SIGMA0 => sum([carried, limbs(small_sigma0(word))]),
+            SCHED_STAGE_WORD => sum([carried, limbs(word)]),
+            SCHED_STAGE_SMALL_SIGMA1 => sum([carried, limbs(small_sigma1(word))]),
+            _ => carried,
+        }
+    })
+}
+
+fn set_bits(row: &mut Row, bit_base: usize, value: u64) {
+    for bit in 0..WORD_BITS {
+        row[bit_base + bit] = KoalaBear::from_bool((value >> bit) & 1 == 1);
+    }
+}
+
+fn set_limbs(row: &mut Row, first_col: usize, limbs: Limbs) {
+    for (limb, value) in limbs.into_iter().enumerate() {
+        row[first_col + limb] = KoalaBear::from_u32(value);
+    }
+}
+
+fn set_carry_bits(row: &mut Row, carry_bit_base: usize, width: usize, carries: Limbs) {
+    for (limb, carry) in carries.into_iter().enumerate() {
+        debug_assert!(carry < 1 << width, "carry does not fit its bit columns");
+        for bit in 0..width {
+            row[carry_bit_base + limb * width + bit] =
+                KoalaBear::from_bool((carry >> bit) & 1 == 1);
+        }
+    }
+}
+
+fn limbs(value: u64) -> Limbs {
+    core::array::from_fn(|limb| ((value >> (LIMB_BITS * limb)) & 0xffff) as u32)
+}
+
+/// Adds words limb by limb, without carrying between limbs.
+fn sum<const N: usize>(operands: [Limbs; N]) -> Limbs {
+    core::array::from_fn(|limb| operands.iter().map(|operand| operand[limb]).sum())
+}
+
+/// The carry out of each limb when the unreduced `sums` are reduced to 16-bit limbs.
+fn carries(sums: Limbs) -> Limbs {
+    let mut carry = 0;
+    sums.map(|limb_sum| {
+        carry = (limb_sum + carry) >> LIMB_BITS;
+        carry
+    })
 }
