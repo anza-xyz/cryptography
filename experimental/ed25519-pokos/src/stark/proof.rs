@@ -71,7 +71,7 @@ pub(crate) fn verify_seed_chain_with_settings(
     if !meets_minimum_verifier_policy(settings) {
         return false;
     }
-    let Ok(proof) = deserialize_seed_chain_proof(proof) else {
+    let Some(proof) = deserialize_seed_chain_proof(proof) else {
         return false;
     };
     let config = setup_config(settings, Blinding::Public, &statement.context);
