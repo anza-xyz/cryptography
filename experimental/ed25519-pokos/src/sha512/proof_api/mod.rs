@@ -114,6 +114,29 @@ impl Blinding {
     }
 }
 
+impl Sha512ProofSettings {
+    /// The settings `gen_pokos` proves with and `verify_pokos` requires.
+    ///
+    /// Unit tests swap the defaults for a cheap profile so they can run in parallel; one test
+    /// still proves and verifies under the real defaults.
+    pub(crate) fn active() -> Self {
+        #[cfg(not(test))]
+        return Self::default();
+        #[cfg(test)]
+        return Self {
+            log_blowup: 3,
+            log_final_poly_len: 5,
+            max_log_arity: 1,
+            num_queries: 8,
+            commit_proof_of_work_bits: 1,
+            query_proof_of_work_bits: 1,
+            batch_proof_of_work_bits: 0,
+            merkle_cap_height: 0,
+            rng_seed: 1,
+        };
+    }
+}
+
 /// Constructs a [`Sha512StarkConfig`] from the given `settings`.
 ///
 /// Instantiates the hiding FRI/Merkle parameters, the DFT, and the Fiat-Shamir

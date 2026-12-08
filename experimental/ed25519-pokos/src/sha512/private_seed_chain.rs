@@ -56,12 +56,12 @@ pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBun
     }
 }
 
-/// Proves the private seed chain for `seed` using the default [`Sha512ProofSettings`].
+/// Proves the private seed chain for `seed` using [`Sha512ProofSettings::active`].
 ///
 /// Returns a [`SealedPrivateSeedChainProof`] on success, or a string error if
 /// the prover fails or the settings fail policy validation.
 pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedChainProof, String> {
-    prove_private_seed_chain_with_settings(seed, Sha512ProofSettings::default())
+    prove_private_seed_chain_with_settings(seed, Sha512ProofSettings::active())
 }
 
 /// Proves the private seed chain for `seed` with explicit `settings`.
@@ -97,11 +97,11 @@ pub(crate) fn prove_private_seed_chain_with_settings(
     Ok(SealedPrivateSeedChainProof { sealed_proof })
 }
 
-/// Verifies a sealed seed-chain proof against `public` using the default settings.
+/// Verifies a sealed seed-chain proof against `public` using [`Sha512ProofSettings::active`].
 ///
 /// Returns `true` if and only if:
 /// - the proof deserializes successfully,
-/// - the proof was produced with the default [`Sha512ProofSettings`],
+/// - the proof was produced with [`Sha512ProofSettings::active`],
 /// - the verifier's independently reconstructed preprocessed VK (from
 ///   zero-payload template blocks) matches the commitment in the proof, and
 /// - the Plonky3 STARK proof is valid for the given public values.
@@ -109,11 +109,7 @@ pub(crate) fn verify_private_seed_chain_statement(
     bundle: &SealedPrivateSeedChainProof,
     public: PrivateSeedChainPublic,
 ) -> bool {
-    verify_private_seed_chain_statement_with_settings(
-        bundle,
-        public,
-        Sha512ProofSettings::default(),
-    )
+    verify_private_seed_chain_statement_with_settings(bundle, public, Sha512ProofSettings::active())
 }
 
 /// Verifies a sealed seed-chain proof against `public` with explicit `settings`.
@@ -265,6 +261,17 @@ mod tests {
         let sealed = prove_private_seed_chain(sample_seed()).unwrap();
 
         assert!(verify_private_seed_chain_statement(&sealed, bundle.public));
+    }
+
+    #[test]
+    fn default_settings_round_trip() {
+        let settings = Sha512ProofSettings::default();
+        let public = build_private_seed_chain_bundle(sample_seed()).public;
+        let sealed = prove_private_seed_chain_with_settings(sample_seed(), settings).unwrap();
+
+        assert!(verify_private_seed_chain_statement_with_settings(
+            &sealed, public, settings
+        ));
     }
 
     #[test]
