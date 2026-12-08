@@ -22,14 +22,18 @@
 //! externally by adding the standard initial state word-wise modulo 2⁶⁴, so the AIR
 //! does **not** constrain the feed-forward addition.
 //!
-//! ## Preprocessed trace
+//! ## Periodic columns
 //!
-//! An instance-specific preprocessed trace is committed separately from the main trace.
-//! It carries:
-//! * The initial working state (a..h) — constant across all rows, used for boundary binding.
+//! Everything public that varies by row is a periodic column rather than a committed
+//! trace, so it costs nothing in the proof: the prover and the verifier each evaluate it
+//! from the AIR.  The periodic columns carry:
 //! * The round constant K[i] for each round row.
-//! * W[0..15] for the initial 16 rows (before the schedule recurrence takes over).
+//! * W[0..15] for the initial 16 rows, except the four private payload words.
 //! * Selector columns controlling which constraint groups and seed-chain roles are active.
+//!
+//! Their period is the whole trace, because the fixed message words differ per segment.
+//! The initial working state is the same in every segment and enters the constraints as
+//! plain constants.
 //!
 //! The active seed-chain-specific trace assembly is split into `air/seed_chain.rs` so this file
 //! can stay focused on the generic SHA-512 round AIR and base trace layout.
@@ -42,6 +46,8 @@ mod constraints;
 mod seed_chain;
 #[path = "air/trace_builder.rs"]
 mod trace_builder;
+
+use std::borrow::Cow;
 
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
@@ -76,33 +82,15 @@ pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] 
     values
 }
 
-/// The Plonky3 AIR for SHA-512 block compression.
+/// The Plonky3 AIR for the three-segment SHA-512 seed chain.
 ///
-/// `Sha512RoundAir` implements the [`Air`] trait and holds the instance-specific
-/// preprocessed trace.  The preprocessed trace commits to the initial working state,
-/// the 80 round constants, the fixed block words, and selector metadata. This
-/// allows the STARK verifier to confirm that the prover used the correct
-/// instance without re-running the full witness construction.
-///
-/// ## Construction
-///
-/// ```ignore
-/// use sha512_circuit::Sha512Circuit;
-/// use sha512_circuit::Sha512RoundAir;
-///
-/// let initial_state = sha512_circuit::INITIAL_STATE;
-/// let block = [0u8; 128];
-/// let preprocessed = Sha512Circuit::build_plonky3_preprocessed_trace_from_instance(
-///     &initial_state, &block,
-/// );
-/// let air = Sha512RoundAir::new(preprocessed);
-/// ```
-///
-/// In practice you will not construct this directly — the [`prove_single_block`](crate::prove_single_block)
-/// family of functions handle it for you.
+/// `Sha512RoundAir` implements the [`Air`] trait and holds the periodic columns: the 80
+/// round constants, the fixed block words of each segment, and selector metadata.  All of
+/// it is public and fixed by the protocol, so the prover and the verifier build the same
+/// AIR without exchanging anything.
 #[derive(Clone, Debug)]
 pub struct Sha512RoundAir {
-    preprocessed: RowMajorMatrix<KoalaBear>,
+    periodic: Vec<Vec<KoalaBear>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,13 +101,11 @@ pub(crate) struct PrivateSeedChainBlocks {
 }
 
 impl Sha512RoundAir {
-    /// Creates a new [`Sha512RoundAir`] from a precomputed preprocessed trace.
-    ///
-    /// The `preprocessed` matrix must have been produced by
-    /// [`Sha512Circuit::build_plonky3_preprocessed_trace_from_instance`] for the same
-    /// `(initial_state, block)` pair that will be proved / verified.
-    pub fn new(preprocessed: RowMajorMatrix<KoalaBear>) -> Self {
-        Self { preprocessed }
+    /// The AIR that proves the seed chain.
+    pub(crate) fn seed_chain() -> Self {
+        Self {
+            periodic: seed_chain::build_periodic_columns(),
+        }
     }
 }
 
@@ -128,12 +114,12 @@ impl BaseAir<KoalaBear> for Sha512RoundAir {
         AIR_WIDTH
     }
 
-    fn preprocessed_trace(&self) -> Option<RowMajorMatrix<KoalaBear>> {
-        Some(self.preprocessed.clone())
+    fn num_periodic_columns(&self) -> usize {
+        PERIODIC_WIDTH
     }
 
-    fn preprocessed_width(&self) -> usize {
-        AIR_WIDTH
+    fn periodic_columns(&self) -> Cow<'_, [Vec<KoalaBear>]> {
+        Cow::Borrowed(&self.periodic)
     }
 
     fn num_public_values(&self) -> usize {
@@ -147,59 +133,48 @@ where
 {
     fn eval(&self, builder: &mut AB) {
         let main = builder.main();
-        let prep = builder.preprocessed().clone();
+        let periodic: [AB::Expr; PERIODIC_WIDTH] =
+            core::array::from_fn(|i| builder.periodic_values()[i].into());
+        let sel = |col: usize| periodic[col].clone();
         let local = main.current_slice();
         let next = main.next_slice();
-        let local_prep = prep.current_slice();
 
         for limb in 0..LIMBS_PER_WORD {
             // Bind K exactly as a 64-bit value, not just modulo the base field.
             builder.assert_zero(
-                local_prep[PREP_ROUND_SELECTOR_COL]
-                    * (local[limb_col(WORD_K, limb)] - local_prep[limb_col(WORD_K, limb)]),
+                sel(PERIODIC_ROUND_SELECTOR)
+                    * (local[limb_col(WORD_K, limb)] - sel(PERIODIC_K_BASE + limb)),
             );
         }
         for limb in 0..LIMBS_PER_WORD {
             // Bind W[0..15] exactly as 64-bit words from the instance.
             builder.assert_zero(
-                local_prep[PREP_FIXED_INIT_W_SELECTOR_COL]
-                    * (local[limb_col(WORD_W, limb)] - local_prep[limb_col(WORD_W, limb)]),
+                sel(PERIODIC_FIXED_INIT_W_SELECTOR)
+                    * (local[limb_col(WORD_W, limb)] - sel(PERIODIC_W_BASE + limb)),
             );
         }
-        for (word_idx, row_sel) in [
-            (0_usize, local_prep[PREP_PAYLOAD_WORD0_SELECTOR_COL]),
-            (1_usize, local_prep[PREP_PAYLOAD_WORD1_SELECTOR_COL]),
-            (2_usize, local_prep[PREP_PAYLOAD_WORD2_SELECTOR_COL]),
-            (3_usize, local_prep[PREP_PAYLOAD_WORD3_SELECTOR_COL]),
-        ] {
-            let seed_or_sk_sel = local_prep[PREP_SEGMENT_HASH_SELECTOR_COL];
+        for word_idx in 0..PAYLOAD_WORDS {
+            let row_sel = sel(PERIODIC_PAYLOAD_WORD0_SELECTOR + word_idx);
+            let seed_or_sk_sel = sel(PERIODIC_SEGMENT_HASH_SELECTOR);
             for limb in 0..LIMBS_PER_WORD {
                 let seed_limb = local[private_seed_limb_col(word_idx, limb)];
                 let sk_limb = local[private_sk_limb_col(word_idx, limb)];
-                let expected =
-                    seed_limb * (AB::Expr::ONE - seed_or_sk_sel) + sk_limb * seed_or_sk_sel;
-                builder.assert_zero(row_sel * (local[limb_col(WORD_W, limb)] - expected));
+                let expected = seed_limb * (AB::Expr::ONE - seed_or_sk_sel.clone())
+                    + sk_limb * seed_or_sk_sel.clone();
+                builder.assert_zero(row_sel.clone() * (local[limb_col(WORD_W, limb)] - expected));
             }
         }
         for limb in 0..LIMBS_PER_WORD {
             builder.assert_zero(
-                (AB::Expr::ONE - local_prep[PREP_ROUND_SELECTOR_COL])
-                    * local[limb_col(WORD_W, limb)],
+                (AB::Expr::ONE - sel(PERIODIC_ROUND_SELECTOR)) * local[limb_col(WORD_W, limb)],
             );
         }
-        constrain_private_sk_from_derive_final(
-            builder,
-            local,
-            local_prep,
-            local_prep[PREP_DERIVE_FINAL_SELECTOR_COL].into(),
-        );
+        constrain_private_sk_from_derive_final(builder, local, sel(PERIODIC_DERIVE_FINAL_SELECTOR));
 
-        let block_start_sel = local_prep[PREP_BLOCK_START_SELECTOR_COL];
         for word in WORD_A..=WORD_H {
-            for limb in 0..LIMBS_PER_WORD {
+            for (limb, initial) in word_limbs(INITIAL_STATE[word]).into_iter().enumerate() {
                 builder.assert_zero(
-                    block_start_sel
-                        * (local[limb_col(word, limb)] - local_prep[limb_col(word, limb)]),
+                    sel(PERIODIC_BLOCK_START_SELECTOR) * (local[limb_col(word, limb)] - initial),
                 );
             }
         }
@@ -208,15 +183,15 @@ where
             core::array::from_fn(|i| builder.public_values()[i]);
         let (commit_public, hash_public) = public.split_at(DIGEST_LIMBS);
         for (final_sel, digest_public) in [
-            (local_prep[PREP_COMMIT_FINAL_SELECTOR_COL], commit_public),
-            (local_prep[PREP_HASH_FINAL_SELECTOR_COL], hash_public),
+            (sel(PERIODIC_COMMIT_FINAL_SELECTOR), commit_public),
+            (sel(PERIODIC_HASH_FINAL_SELECTOR), hash_public),
         ] {
             // The working state `a..h` occupies the first `DIGEST_LIMBS` limb columns.
             for (i, &value) in digest_public.iter().enumerate() {
-                builder.assert_zero(final_sel * (value.into() - local[LIMB_BASE + i]));
+                builder.assert_zero(final_sel.clone() * (value.into() - local[LIMB_BASE + i]));
             }
         }
-        let round_sel = local_prep[PREP_ROUND_SELECTOR_COL];
+        let round_sel = sel(PERIODIC_ROUND_SELECTOR);
 
         for (word, base) in [
             (WORD_A, BIT_A_BASE),
@@ -228,11 +203,11 @@ where
         ] {
             for bit in 0..64 {
                 builder.assert_zero(
-                    round_sel * (local[base + bit] * (AB::Expr::ONE - local[base + bit])),
+                    round_sel.clone() * (local[base + bit] * (AB::Expr::ONE - local[base + bit])),
                 );
             }
             builder.assert_zero(
-                round_sel
+                round_sel.clone()
                     * (pack_word_from_limbs::<AB>(local, word) - pack_bits::<AB>(local, base)),
             );
             for limb in 0..LIMBS_PER_WORD {
@@ -241,7 +216,7 @@ where
                     let bit_col = base + limb * 16 + bit;
                     limb_expr += local[bit_col] * KoalaBear::from_u32(1 << bit);
                 }
-                builder.assert_zero(round_sel * (local[limb_col(word, limb)] - limb_expr));
+                builder.assert_zero(round_sel.clone() * (local[limb_col(word, limb)] - limb_expr));
             }
         }
         for limb in 0..LIMBS_PER_WORD {
@@ -280,10 +255,14 @@ where
                 ch_limb += ch_expr * bit_weight;
                 maj_limb += maj_expr * bit_weight;
             }
-            builder.assert_zero(round_sel * (local[limb_col(WORD_SIGMA0, limb)] - sigma0_limb));
-            builder.assert_zero(round_sel * (local[limb_col(WORD_SIGMA1, limb)] - sigma1_limb));
-            builder.assert_zero(round_sel * (local[limb_col(WORD_CH, limb)] - ch_limb));
-            builder.assert_zero(round_sel * (local[limb_col(WORD_MAJ, limb)] - maj_limb));
+            builder.assert_zero(
+                round_sel.clone() * (local[limb_col(WORD_SIGMA0, limb)] - sigma0_limb),
+            );
+            builder.assert_zero(
+                round_sel.clone() * (local[limb_col(WORD_SIGMA1, limb)] - sigma1_limb),
+            );
+            builder.assert_zero(round_sel.clone() * (local[limb_col(WORD_CH, limb)] - ch_limb));
+            builder.assert_zero(round_sel.clone() * (local[limb_col(WORD_MAJ, limb)] - maj_limb));
         }
 
         for src in 0..RANGE_SOURCES {
@@ -324,7 +303,7 @@ where
         }
 
         let mut transition_window = builder.when_transition();
-        let mut transition = transition_window.when(local_prep[PREP_TRANSITION_SELECTOR_COL]);
+        let mut transition = transition_window.when(sel(PERIODIC_TRANSITION_SELECTOR));
         constrain_add_5_limbs(
             &mut transition,
             local,
@@ -378,9 +357,9 @@ where
                 transition.assert_eq(next[lag_limb_col(lag, limb)], expected);
             }
         }
-        let sched_sel = local_prep[PREP_ROUND_SELECTOR_COL]
-            * (AB::Expr::ONE - local_prep[PREP_FIXED_INIT_W_SELECTOR_COL])
-            * (AB::Expr::ONE - local_prep[PREP_PAYLOAD_WORD_SELECTOR_COL]);
+        let sched_sel = sel(PERIODIC_ROUND_SELECTOR)
+            * (AB::Expr::ONE - sel(PERIODIC_FIXED_INIT_W_SELECTOR))
+            * (AB::Expr::ONE - sel(PERIODIC_PAYLOAD_WORD_SELECTOR));
         constrain_schedule_recurrence(&mut transition, local, sched_sel);
 
         let mut last = builder.when_last_row();
@@ -406,64 +385,6 @@ fn pack_word_from_limbs<AB: AirBuilder<F = KoalaBear>>(row: &[AB::Var], word: us
 }
 
 impl Sha512Circuit {
-    /// Builds the instance-specific preprocessed trace matrix.
-    ///
-    /// The preprocessed trace has the same dimensions as the main trace
-    /// (128 rows × `AIR_WIDTH` columns) but only a small subset of columns are
-    /// populated.  All other cells are zero.  Populated columns:
-    ///
-    /// * `limb_col(WORD_K, ..)`      — round constant K\[i\] limbs in rows 0..80; zero in rows 80..127.
-    /// * `limb_col(WORD_W, ..)`      — W\[i\] limbs in rows 0..15.
-    /// * `limb_col(WORD_A..WORD_H, ..)` — initial state limbs, constant across all rows;
-    ///   the first-row boundary constraint uses these to bind the main trace.
-    /// * `PREP_ROUND_SELECTOR_COL`   — 1 in rows 0..79, 0 elsewhere.
-    /// * `PREP_INIT_W_SELECTOR_COL`  — 1 in rows 0..15, 0 elsewhere.
-    /// * `PREP_BLOCK_START_SELECTOR_COL` — 1 on row 0 (block start), 0 elsewhere.
-    /// * `PREP_TRANSITION_SELECTOR_COL`  — 1 in rows 0..126, 0 on row 127.
-    /// * `PREP_FINAL_SELECTOR_COL`   — 1 in row 80 only.
-    ///
-    /// # Panics
-    ///
-    /// Panics internally if the 128-byte block cannot be parsed into 64-bit words
-    /// (should not occur for valid inputs).
-    pub fn build_plonky3_preprocessed_trace_from_instance(
-        initial_state: &[u64; 8],
-        block: &[u8; 128],
-    ) -> RowMajorMatrix<KoalaBear> {
-        let mut values = vec![KoalaBear::ZERO; TRACE_ROWS * AIR_WIDTH];
-        let block_words: [u64; 16] = core::array::from_fn(|i| {
-            let start = i * 8;
-            u64::from_be_bytes(block[start..start + 8].try_into().expect("word size is 8"))
-        });
-
-        for row in 0..TRACE_ROWS {
-            let dst = &mut values[row * AIR_WIDTH..(row + 1) * AIR_WIDTH];
-            for limb in 0..LIMBS_PER_WORD {
-                let k = if row < 80 { K[row] } else { 0 };
-                dst[limb_col(WORD_K, limb)] =
-                    KoalaBear::from_u16(((k >> (16 * limb)) & 0xffff) as u16);
-                let w = if row < 16 { block_words[row] } else { 0 };
-                dst[limb_col(WORD_W, limb)] =
-                    KoalaBear::from_u16(((w >> (16 * limb)) & 0xffff) as u16);
-            }
-            dst[PREP_ROUND_SELECTOR_COL] = KoalaBear::from_bool(row < 80);
-            dst[PREP_INIT_W_SELECTOR_COL] = KoalaBear::from_bool(row < 16);
-            dst[PREP_FIXED_INIT_W_SELECTOR_COL] = KoalaBear::from_bool(row < 16);
-            dst[PREP_BLOCK_START_SELECTOR_COL] = KoalaBear::from_bool(row == 0);
-            dst[PREP_TRANSITION_SELECTOR_COL] = KoalaBear::from_bool(row + 1 < TRACE_ROWS);
-            dst[PREP_FINAL_SELECTOR_COL] = KoalaBear::from_bool(row == 80);
-            for (offset, value) in initial_state.iter().copied().enumerate() {
-                let word = WORD_A + offset;
-                for limb in 0..LIMBS_PER_WORD {
-                    let limb_value = ((value >> (16 * limb)) & 0xffff) as u16;
-                    dst[limb_col(word, limb)] = KoalaBear::from_u16(limb_value);
-                }
-            }
-        }
-
-        RowMajorMatrix::new(values, AIR_WIDTH)
-    }
-
     /// Builds the full AIR witness (main trace) from a [`BlockTrace`].
     ///
     /// Produces a 128-row × `AIR_WIDTH`-column [`RowMajorMatrix`] in KoalaBear.
@@ -479,8 +400,8 @@ impl Sha512Circuit {
     /// * **Row 80** (final state row): Contains only the 8 working-state limbs
     ///   (`round_states[80]`) together with the lag history
     ///   for the schedule, and degenerate "padding helpers" (W = K = 0, all carry /
-    ///   bit columns zeroed).  This row's words are bound to the 8 public values by
-    ///   the `PREP_FINAL_SELECTOR_COL` constraint.
+    ///   bit columns zeroed).  The seed-chain AIR binds this row's limbs to the public
+    ///   values on the commit and hash-of-sk segments.
     ///
     /// * **Rows 81–127** (padding rows): Degenerate rows that extend the trace to
     ///   the required power-of-two length (128).  The register-shift transition
@@ -622,27 +543,10 @@ impl Sha512Circuit {
 
 pub(crate) struct MessageAirBundle {
     pub(crate) main: RowMajorMatrix<KoalaBear>,
-    pub(crate) preprocessed: RowMajorMatrix<KoalaBear>,
     pub(crate) final_public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
-    pub(crate) degree_bits: usize,
 }
 
-pub(crate) use columns::{
-    AIR_WIDTH, LIMBS_PER_WORD, PREP_BLOCK_START_SELECTOR_COL, PREP_COMMIT_FINAL_SELECTOR_COL,
-    PREP_DERIVE_FINAL_SELECTOR_COL, PREP_FINAL_SELECTOR_COL, PREP_FIXED_INIT_W_SELECTOR_COL,
-    PREP_HASH_FINAL_SELECTOR_COL, PREP_INIT_W_SELECTOR_COL, PREP_PAYLOAD_WORD_SELECTOR_COL,
-    PREP_PAYLOAD_WORD0_SELECTOR_COL, PREP_PAYLOAD_WORD1_SELECTOR_COL,
-    PREP_PAYLOAD_WORD2_SELECTOR_COL, PREP_PAYLOAD_WORD3_SELECTOR_COL, PREP_ROUND_SELECTOR_COL,
-    PREP_SEGMENT_COMMIT_SELECTOR_COL, PREP_SEGMENT_DERIVE_SELECTOR_COL,
-    PREP_SEGMENT_HASH_SELECTOR_COL, PREP_TRANSITION_SELECTOR_COL, WORD_A, WORD_K, WORD_W, limb_col,
-};
+pub(crate) use columns::AIR_WIDTH;
 
 #[cfg(test)]
-pub(crate) use columns::{
-    LIMB_BASE_FOR_TESTS, LIMBS_PER_WORD_FOR_TESTS, PREP_COMMIT_FINAL_SELECTOR_COL_FOR_TESTS,
-    PREP_DERIVE_FINAL_SELECTOR_COL_FOR_TESTS, PREP_FIXED_INIT_W_SELECTOR_COL_FOR_TESTS,
-    PREP_HASH_FINAL_SELECTOR_COL_FOR_TESTS, PREP_PAYLOAD_WORD_SELECTOR_COL_FOR_TESTS,
-    PREP_SEGMENT_COMMIT_SELECTOR_COL_FOR_TESTS, PREP_SEGMENT_DERIVE_SELECTOR_COL_FOR_TESTS,
-    PREP_SEGMENT_HASH_SELECTOR_COL_FOR_TESTS, PRIVATE_SEED_LIMB_BASE_FOR_TESTS,
-    PRIVATE_SK_LIMB_BASE_FOR_TESTS, WORD_W_FOR_TESTS,
-};
+pub(crate) use columns::{PRIVATE_SEED_LIMB_BASE_FOR_TESTS, PRIVATE_SK_LIMB_BASE_FOR_TESTS};

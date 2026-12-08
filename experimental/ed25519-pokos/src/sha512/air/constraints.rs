@@ -7,6 +7,8 @@ use super::columns::{
     LIMBS_PER_WORD, SCHED_CARRY_BASE, WORD_A, WORD_W, carry_bit_col, carry_bit_width, lag_limb_col,
     limb_col, private_sk_limb_col,
 };
+use super::trace_builder::word_limbs;
+use crate::sha512::constants::INITIAL_STATE;
 
 pub(super) fn constrain_add_5_limbs<AB: AirBuilder<F = KoalaBear>>(
     builder: &mut AB,
@@ -102,7 +104,6 @@ pub(super) fn constrain_schedule_recurrence<B: AirBuilder<F = KoalaBear>>(
 pub(super) fn constrain_private_sk_from_derive_final<AB: AirBuilder<F = KoalaBear>>(
     builder: &mut AB,
     row: &[AB::Var],
-    prep_row: &[AB::Var],
     selector: AB::Expr,
 ) {
     let two16 = KoalaBear::from_u32(1 << 16);
@@ -113,12 +114,10 @@ pub(super) fn constrain_private_sk_from_derive_final<AB: AirBuilder<F = KoalaBea
         (3_usize, super::columns::CARRY_E_BASE),
     ] {
         let mut carry_in = AB::Expr::ZERO;
-        for limb in 0..LIMBS_PER_WORD {
+        for (limb, initial) in word_limbs(INITIAL_STATE[word_idx]).into_iter().enumerate() {
             let carry_out = row[carry_base + limb];
             constrain_carry_max::<AB>(builder, row, carry_base + limb, 1);
-            let sum = row[limb_col(WORD_A + word_idx, limb)]
-                + prep_row[limb_col(WORD_A + word_idx, limb)]
-                + carry_in;
+            let sum = row[limb_col(WORD_A + word_idx, limb)] + initial + carry_in;
             let expected = row[private_sk_limb_col(word_idx, limb)] + carry_out * two16;
             builder.assert_zero(selector.clone() * (sum - expected));
             carry_in = carry_out.into();

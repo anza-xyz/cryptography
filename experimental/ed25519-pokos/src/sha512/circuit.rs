@@ -12,8 +12,7 @@ use super::trace::BlockTrace;
 ///    [`BlockTrace`], which is the prover's witness.
 ///
 /// 2. **AIR trace generation** — [`build_plonky3_air_trace`](Sha512Circuit::build_plonky3_air_trace)
-///    and [`build_plonky3_preprocessed_trace_from_instance`](Sha512Circuit::build_plonky3_preprocessed_trace_from_instance)
-///    convert a `BlockTrace` into the column matrices consumed by Plonky3.
+///    converts a `BlockTrace` into the column matrix consumed by Plonky3.
 ///
 /// This crate no longer exposes a generic public SHA-512 API; the active consumer is the
 /// internal PoKOS seed-chain proof path.

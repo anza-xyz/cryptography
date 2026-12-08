@@ -59,7 +59,7 @@ pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
 ///
 /// The defaults give the smallest proof found that reaches 100 bits of conjectured security
 /// under Plonky3's estimator, trading prover memory for size: a `2^10` blowup needs about
-/// 11 GB at peak and cuts the queries to 9.  No grinding site asks for more than
+/// 6 GB at peak and cuts the queries to 9.  No grinding site asks for more than
 /// [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sha512ProofSettings {
@@ -108,9 +108,7 @@ pub(crate) enum Blinding {
     /// Fresh operating-system entropy.  The prover must use this for every proof: anyone who
     /// can predict the masks and salts can strip them and recover the witness.
     Fresh,
-    /// A fixed, public stream.  Use it only where nothing secret is committed: verifying a
-    /// proof, and committing the public preprocessed trace, whose commitment must come out
-    /// identical on the prover and the verifier.
+    /// A fixed, public stream.  Use it only where nothing is committed: verifying a proof.
     Public,
 }
 

@@ -32,9 +32,9 @@ The STARK runs in Plonky3's zero-knowledge mode: `HidingFriPcs` over a salted
 `MerkleTreeHidingMmcs`.  Every private commitment carries random codewords and
 salted leaves, the trace is randomized before the quotient is computed, and the
 prover draws all of this from operating-system entropy, so two proofs of the
-same seed differ.  The public preprocessed trace is committed with a fixed
-public salt stream instead, because the prover and the verifier must derive the
-same commitment for it.
+same seed differ.  Nothing public is committed: the round constants, the fixed
+message words and the row selectors are periodic columns, which the prover and
+the verifier each evaluate from the AIR.
 
 ## Security tradeoff
 
@@ -84,7 +84,7 @@ to an external Ed25519 signature.  The result is far more practical:
 
 | Construction | Proof size (default settings) |
 |---|---|
-| This crate (temporary) | ~193 KB |
+| This crate (temporary) | ~110 KB |
 | Fully end-to-end | not yet practical |
 
 ## Crate layout
@@ -151,11 +151,11 @@ Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
 ```
 commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
 hash_of_sk: [52, 5c, 52, 0a, 8a, 61, bf, 28, df, 5b, a5, 4e, 31, fe, 53, 2d, 43, 3a, 35, 91, 5d, 6e, 78, 71, 4f, 01, 4c, de, c7, d8, 5f, 48, 9e, 91, a4, 3a, c9, be, 1b, ce, 63, a1, 15, 79, 84, 14, b4, ef, 06, c6, ec, c9, 60, 78, 0a, 52, 0c, ff, 48, d8, 75, fd, 6a, 67]
-proving_time_ms: 1436
-verification_time_ms: 1
+proving_time_ms: 846
+verification_time_ms: 2
 air_trace_rows: 512
-air_trace_cols: 1120
-proof_bytes: 193549
+air_trace_cols: 1108
+proof_bytes: 110817
 verification: ok
 ```
 
@@ -173,14 +173,13 @@ milliseconds:
 
 | log blowup | Queries | Proof size | Prover peak memory | Proving time |
 |---|---|---|---|---|
-| 8 | 12 | ~228 KB | ~2.7 GB | ~0.4 s |
-| 9 | 10 | ~203 KB | ~5.4 GB | ~0.7 s |
-| **10 (default)** | **9** | **~193 KB** | **~11 GB** | **~1.4 s** |
+| 8 | 12 | ~131 KB | ~1.5 GB | ~0.25 s |
+| 9 | 10 | ~117 KB | ~3.0 GB | ~0.45 s |
+| **10 (default)** | **9** | **~110 KB** | **~6 GB** | **~0.8 s** |
 
 Prover memory doubles with each step of blowup.  Measured on an Apple
-M-series laptop.  The verifier is unaffected: for the default settings it uses
-a pinned commitment to the public preprocessed trace instead of recommitting
-it, and verifies in about a millisecond.
+M-series laptop.  The verifier is unaffected: it commits to nothing and
+verifies in a couple of milliseconds.
 
 ## Current implementation status
 

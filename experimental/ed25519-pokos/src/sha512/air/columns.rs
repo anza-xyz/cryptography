@@ -23,15 +23,14 @@
 //! │  RANGE_SOURCES sources × 16 bits each (D/H/W/K/T1/T2 limbs)                         │
 //! ├─ Carry bits ────────────────────────────────────────────────────────────────────────┤
 //! │  Minimal-width carry bit decompositions (T1=3 bits, T2/A/E=1 bit, sched=2 bits)     │
-//! ├─ Preprocessed columns (at the tail — shared with the preprocessed trace) ───────────┤
-//! │  PREP_BLOCK_START_SELECTOR_COL — 1 at block-start rows, 0 elsewhere                 │
-//! │  PREP_TRANSITION_SELECTOR_COL  — 1 where row-to-next transition is enforced         │
-//! │  PREP_ROUND_SELECTOR_COL       — 1 in rounds 0..79, 0 elsewhere                     │
-//! │  PREP_INIT_W_SELECTOR_COL      — 1 in rows 0..15, 0 elsewhere                       │
-//! │  PREP_FINAL_SELECTOR_COL       — 1 in row 80 only                                   │
-//! │  PREP_SEGMENT_* selectors      — fixed-role metadata for the seed-chain AIR         │
+//! ├─ Private payload ───────────────────────────────────────────────────────────────────┤
+//! │  seed (16 limbs) and sk_seed (16 limbs), constant down the whole trace              │
 //! └─────────────────────────────────────────────────────────────────────────────────────┘
 //! ```
+//!
+//! Everything public that varies by row — the round constants, the fixed message words
+//! and the selectors — lives in the periodic columns listed at the end of this module.
+//! They are never committed: the prover and the verifier both compute them from the AIR.
 
 // ─── Trace dimensions ────────────────────────────────────────────────────────
 
@@ -48,7 +47,7 @@ pub(super) const SHA_ROUNDS_PLUS_INIT: usize = 81;
 // ─── Logical word ids ────────────────────────────────────────────────────────
 
 /// Logical word id for working variable `a`.
-pub(crate) const WORD_A: usize = 0;
+pub(super) const WORD_A: usize = 0;
 /// Logical word id for working variable `b` (equals previous round's `a`).
 pub(super) const WORD_B: usize = 1;
 /// Logical word id for working variable `c` (equals previous round's `b`).
@@ -64,9 +63,9 @@ pub(super) const WORD_G: usize = 6;
 /// Logical word id for working variable `h` (equals previous round's `g`).
 pub(super) const WORD_H: usize = 7;
 /// Logical word id for current message schedule word W[i].
-pub(crate) const WORD_W: usize = 8;
+pub(super) const WORD_W: usize = 8;
 /// Logical word id for round constant K[i].
-pub(crate) const WORD_K: usize = 9;
+pub(super) const WORD_K: usize = 9;
 /// Logical word id for Σ0(a).
 pub(super) const WORD_SIGMA0: usize = 10;
 /// Logical word id for Σ1(e).
@@ -185,83 +184,64 @@ pub(super) const CARRY_E_BIT_BASE: usize = CARRY_A_BIT_BASE + LIMBS_PER_WORD;
 /// First carry-bit column for schedule carry limbs (2 bits per limb).
 pub(super) const CARRY_SCHED_BIT_BASE: usize = CARRY_E_BIT_BASE + LIMBS_PER_WORD;
 
-/// First seed-chain segment selector: 1 on commit segment rows, 0 elsewhere.
-pub(crate) const PREP_SEGMENT_COMMIT_SELECTOR_COL: usize =
-    CARRY_SCHED_BIT_BASE + LIMBS_PER_WORD * 2;
-
-/// 1 on derive segment rows, 0 elsewhere.
-pub(crate) const PREP_SEGMENT_DERIVE_SELECTOR_COL: usize = PREP_SEGMENT_COMMIT_SELECTOR_COL + 1;
-
-/// 1 on hash-of-sk segment rows, 0 elsewhere.
-pub(crate) const PREP_SEGMENT_HASH_SELECTOR_COL: usize = PREP_SEGMENT_DERIVE_SELECTOR_COL + 1;
-
-/// 1 on row 80 of the commit segment, 0 elsewhere.
-pub(crate) const PREP_COMMIT_FINAL_SELECTOR_COL: usize = PREP_SEGMENT_HASH_SELECTOR_COL + 1;
-
-/// 1 on row 80 of the derive segment, 0 elsewhere.
-pub(crate) const PREP_DERIVE_FINAL_SELECTOR_COL: usize = PREP_COMMIT_FINAL_SELECTOR_COL + 1;
-
-/// 1 on row 80 of the hash-of-sk segment, 0 elsewhere.
-pub(crate) const PREP_HASH_FINAL_SELECTOR_COL: usize = PREP_DERIVE_FINAL_SELECTOR_COL + 1;
-
-/// 1 on rows 4..7 of each seed-chain segment, where W carries the private payload.
-pub(crate) const PREP_PAYLOAD_WORD_SELECTOR_COL: usize = PREP_HASH_FINAL_SELECTOR_COL + 1;
-
-/// 1 on fixed W[0..15] rows except payload rows, for the seed-chain AIR.
-pub(crate) const PREP_FIXED_INIT_W_SELECTOR_COL: usize = PREP_PAYLOAD_WORD_SELECTOR_COL + 1;
-
-/// 1 only on row 4 of each seed-chain segment.
-pub(crate) const PREP_PAYLOAD_WORD0_SELECTOR_COL: usize = PREP_FIXED_INIT_W_SELECTOR_COL + 1;
-
-/// 1 only on row 5 of each seed-chain segment.
-pub(crate) const PREP_PAYLOAD_WORD1_SELECTOR_COL: usize = PREP_PAYLOAD_WORD0_SELECTOR_COL + 1;
-
-/// 1 only on row 6 of each seed-chain segment.
-pub(crate) const PREP_PAYLOAD_WORD2_SELECTOR_COL: usize = PREP_PAYLOAD_WORD1_SELECTOR_COL + 1;
-
-/// 1 only on row 7 of each seed-chain segment.
-pub(crate) const PREP_PAYLOAD_WORD3_SELECTOR_COL: usize = PREP_PAYLOAD_WORD2_SELECTOR_COL + 1;
+/// Number of 64-bit words in the 32-byte private payload of a segment.
+pub(super) const PAYLOAD_WORDS: usize = 4;
 
 /// Hidden witness columns holding the 32-byte seed as four 64-bit words.
 ///
-/// These indices belong to the main trace only. The preprocessed trace reuses the
-/// same column index space with different semantics in the tail selector region.
-pub(super) const PRIVATE_SEED_LIMB_BASE: usize = PREP_PAYLOAD_WORD3_SELECTOR_COL + 1;
+/// The four payload rows of the commit and derive segments read their `W` from here.
+pub(super) const PRIVATE_SEED_LIMB_BASE: usize = CARRY_SCHED_BIT_BASE + LIMBS_PER_WORD * 2;
 
 /// Hidden witness columns holding the 32-byte derived sk_seed as four 64-bit words.
-pub(super) const PRIVATE_SK_LIMB_BASE: usize = PRIVATE_SEED_LIMB_BASE + 4 * LIMBS_PER_WORD;
+pub(super) const PRIVATE_SK_LIMB_BASE: usize =
+    PRIVATE_SEED_LIMB_BASE + PAYLOAD_WORDS * LIMBS_PER_WORD;
 
-/// Total number of columns in the AIR trace (main and preprocessed share the same width).
-pub(crate) const AIR_WIDTH: usize = PRIVATE_SK_LIMB_BASE + 4 * LIMBS_PER_WORD;
+/// Total number of columns in the AIR trace.
+pub(crate) const AIR_WIDTH: usize = PRIVATE_SK_LIMB_BASE + PAYLOAD_WORDS * LIMBS_PER_WORD;
 
-// ─── Preprocessed selector columns (at the tail of the shared column space) ──
+// ─── Periodic columns ────────────────────────────────────────────────────────
 
-/// Preprocessed selector: 1 on the first row of each real block segment, 0 elsewhere.
-///
-/// Note that preprocessed selectors intentionally reuse the shared AIR column index
-/// space instead of reserving disjoint indices from the main-trace-only witness area.
-pub(crate) const PREP_BLOCK_START_SELECTOR_COL: usize = AIR_WIDTH - 5;
+/// First periodic column of the round constant `K[i]` limbs: `K[i]` on round rows, 0 elsewhere.
+pub(super) const PERIODIC_K_BASE: usize = 0;
 
-/// Preprocessed selector: 1 when transition constraints are active for this row.
-///
-/// This is set on rows whose `next` row belongs to the same real block segment.
-pub(crate) const PREP_TRANSITION_SELECTOR_COL: usize = AIR_WIDTH - 4;
+/// First periodic column of the fixed message word limbs: `W[i]` on the rows selected by
+/// [`PERIODIC_FIXED_INIT_W_SELECTOR`], 0 elsewhere.
+pub(super) const PERIODIC_W_BASE: usize = PERIODIC_K_BASE + LIMBS_PER_WORD;
 
-/// Preprocessed selector: 1 for rows 0..79 (active SHA-512 rounds), 0 elsewhere.
-///
-/// Guards constraints that only apply during real compression rounds (e.g. Σ0/Σ1
-/// bit decomposition checks, T1/T2 addition constraints).
-pub(crate) const PREP_ROUND_SELECTOR_COL: usize = AIR_WIDTH - 3;
+/// 1 on the first row of each real block segment, 0 elsewhere.
+pub(super) const PERIODIC_BLOCK_START_SELECTOR: usize = PERIODIC_W_BASE + LIMBS_PER_WORD;
 
-/// Preprocessed selector: 1 for rows 0..15 (initial W words from the block), 0 elsewhere.
-///
-/// Binds the W column to the preprocessed W[0..15] values during the first 16 rows.
-pub(crate) const PREP_INIT_W_SELECTOR_COL: usize = AIR_WIDTH - 2;
+/// 1 on rows whose `next` row continues the same computation, 0 elsewhere.
+pub(super) const PERIODIC_TRANSITION_SELECTOR: usize = PERIODIC_BLOCK_START_SELECTOR + 1;
 
-/// Preprocessed selector: 1 only on row 80 (final working state), 0 elsewhere.
-///
-/// Binds the 8 public values to the working-state columns on this row.
-pub(crate) const PREP_FINAL_SELECTOR_COL: usize = AIR_WIDTH - 1;
+/// 1 on rows 0..79 of each real segment (active SHA-512 rounds), 0 elsewhere.
+pub(super) const PERIODIC_ROUND_SELECTOR: usize = PERIODIC_TRANSITION_SELECTOR + 1;
+
+/// 1 on rows 0..15 of each real segment except the payload rows 4..7, 0 elsewhere.
+pub(super) const PERIODIC_FIXED_INIT_W_SELECTOR: usize = PERIODIC_ROUND_SELECTOR + 1;
+
+/// 1 on rows 4..7 of each real segment, where `W` carries the private payload.
+pub(super) const PERIODIC_PAYLOAD_WORD_SELECTOR: usize = PERIODIC_FIXED_INIT_W_SELECTOR + 1;
+
+/// First of four selectors, one per payload word: selector `i` is 1 only on row `4 + i` of
+/// each real segment.
+pub(super) const PERIODIC_PAYLOAD_WORD0_SELECTOR: usize = PERIODIC_PAYLOAD_WORD_SELECTOR + 1;
+
+/// 1 on hash-of-sk segment rows, where the payload is `sk_seed` instead of the seed.
+pub(super) const PERIODIC_SEGMENT_HASH_SELECTOR: usize =
+    PERIODIC_PAYLOAD_WORD0_SELECTOR + PAYLOAD_WORDS;
+
+/// 1 on row 80 of the commit segment, 0 elsewhere.
+pub(super) const PERIODIC_COMMIT_FINAL_SELECTOR: usize = PERIODIC_SEGMENT_HASH_SELECTOR + 1;
+
+/// 1 on row 80 of the derive segment, 0 elsewhere.
+pub(super) const PERIODIC_DERIVE_FINAL_SELECTOR: usize = PERIODIC_COMMIT_FINAL_SELECTOR + 1;
+
+/// 1 on row 80 of the hash-of-sk segment, 0 elsewhere.
+pub(super) const PERIODIC_HASH_FINAL_SELECTOR: usize = PERIODIC_DERIVE_FINAL_SELECTOR + 1;
+
+/// Total number of periodic columns.
+pub(super) const PERIODIC_WIDTH: usize = PERIODIC_HASH_FINAL_SELECTOR + 1;
 
 // ─── Index accessor functions ─────────────────────────────────────────────────
 
@@ -335,30 +315,6 @@ pub(super) fn private_sk_limb_col(word: usize, limb: usize) -> usize {
 
 // ─── Test re-exports ──────────────────────────────────────────────────────────
 
-#[cfg(test)]
-pub(crate) const WORD_W_FOR_TESTS: usize = WORD_W;
-#[cfg(test)]
-pub(crate) const LIMB_BASE_FOR_TESTS: usize = LIMB_BASE;
-#[cfg(test)]
-pub(crate) const LIMBS_PER_WORD_FOR_TESTS: usize = LIMBS_PER_WORD;
-#[cfg(test)]
-pub(crate) const PREP_SEGMENT_COMMIT_SELECTOR_COL_FOR_TESTS: usize =
-    PREP_SEGMENT_COMMIT_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_SEGMENT_DERIVE_SELECTOR_COL_FOR_TESTS: usize =
-    PREP_SEGMENT_DERIVE_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_SEGMENT_HASH_SELECTOR_COL_FOR_TESTS: usize = PREP_SEGMENT_HASH_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_COMMIT_FINAL_SELECTOR_COL_FOR_TESTS: usize = PREP_COMMIT_FINAL_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_DERIVE_FINAL_SELECTOR_COL_FOR_TESTS: usize = PREP_DERIVE_FINAL_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_HASH_FINAL_SELECTOR_COL_FOR_TESTS: usize = PREP_HASH_FINAL_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_PAYLOAD_WORD_SELECTOR_COL_FOR_TESTS: usize = PREP_PAYLOAD_WORD_SELECTOR_COL;
-#[cfg(test)]
-pub(crate) const PREP_FIXED_INIT_W_SELECTOR_COL_FOR_TESTS: usize = PREP_FIXED_INIT_W_SELECTOR_COL;
 #[cfg(test)]
 pub(crate) const PRIVATE_SEED_LIMB_BASE_FOR_TESTS: usize = PRIVATE_SEED_LIMB_BASE;
 #[cfg(test)]
