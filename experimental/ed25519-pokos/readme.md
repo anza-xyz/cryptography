@@ -127,7 +127,7 @@ let proof = deserialize_proof(&proof_bytes)?;
 // Check that `proof.statement.public_key` and `proof.statement.context` are the
 // ones you expect, then:
 verify_pokos(&proof)?;
-# Ok::<(), String>(())
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 Run the bundled example:

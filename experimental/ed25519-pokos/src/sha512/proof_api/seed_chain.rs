@@ -19,11 +19,15 @@ fn codec() -> impl Options {
 }
 
 /// Encodes a proof.  Fails if the proof is larger than the verifier would decode.
-pub(crate) fn serialize_seed_chain_proof(proof: &SeedChainStarkProof) -> Result<Vec<u8>, String> {
-    codec().serialize(proof).map_err(|e| e.to_string())
+pub(crate) fn serialize_seed_chain_proof(
+    proof: &SeedChainStarkProof,
+) -> Result<Vec<u8>, bincode::Error> {
+    codec().serialize(proof)
 }
 
 /// Decodes a proof from untrusted bytes.
-pub(crate) fn deserialize_seed_chain_proof(bytes: &[u8]) -> Result<SeedChainStarkProof, String> {
-    codec().deserialize(bytes).map_err(|e| e.to_string())
+pub(crate) fn deserialize_seed_chain_proof(
+    bytes: &[u8],
+) -> Result<SeedChainStarkProof, bincode::Error> {
+    codec().deserialize(bytes)
 }

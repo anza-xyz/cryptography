@@ -8,11 +8,11 @@ use super::{
     },
     proof_api::{
         Blinding, deserialize_seed_chain_proof, meets_minimum_verifier_policy,
-        serialize_seed_chain_proof, setup_config, validate_settings_for_proving,
+        serialize_seed_chain_proof, setup_config,
     },
 };
 use crate::{
-    Context, Seed, SeedChainStatement,
+    Context, ProveError, Seed, SeedChainStatement,
     private_seed_chain::{SegmentKind, segment_block},
 };
 use p3_field::PrimeCharacteristicRing;
@@ -33,20 +33,27 @@ pub(crate) fn build_seed_chain_trace(seed: Seed) -> MessageAirBundle {
 /// Proves the seed chain of `seed`, bound to `context`, under [`ProofSettings::active`].
 ///
 /// Returns the encoded proof.
-pub(crate) fn prove_seed_chain(seed: Seed, context: Context) -> Result<Vec<u8>, String> {
+pub(crate) fn prove_seed_chain(seed: Seed, context: Context) -> Result<Vec<u8>, ProveError> {
     prove_seed_chain_with_settings(seed, context, ProofSettings::active())
 }
 
 /// Proves the seed chain of `seed`, bound to `context`, under `settings`.
 ///
-/// Fails if `settings` are below the minimum the verifier accepts, or if the Plonky3
-/// prover fails.
+/// Fails if the Plonky3 prover fails or the proof cannot be encoded.
+///
+/// # Panics
+///
+/// If `settings` are below the minimum the verifier accepts: no proof made under them
+/// would verify.
 pub(crate) fn prove_seed_chain_with_settings(
     seed: Seed,
     context: Context,
     settings: ProofSettings,
-) -> Result<Vec<u8>, String> {
-    validate_settings_for_proving(settings)?;
+) -> Result<Vec<u8>, ProveError> {
+    assert!(
+        meets_minimum_verifier_policy(settings),
+        "proof settings are below the minimum verifier policy"
+    );
     let trace = build_seed_chain_trace(seed);
     let config = setup_config(settings, Blinding::Fresh, &context);
     let proof = prove(
@@ -55,8 +62,8 @@ pub(crate) fn prove_seed_chain_with_settings(
         trace.main,
         &trace.final_public_values,
     )
-    .map_err(|e| e.to_string())?;
-    serialize_seed_chain_proof(&proof)
+    .map_err(|e| ProveError::Prover(e.to_string()))?;
+    serialize_seed_chain_proof(&proof).map_err(|e| ProveError::Encoding(e.to_string()))
 }
 
 /// Verifies an encoded proof against `statement` under [`ProofSettings::active`].

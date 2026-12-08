@@ -1,10 +1,11 @@
+use std::error::Error;
 use std::time::Instant;
 
 use ed25519_pokos::{
     Context, Seed, deserialize_proof, gen_pokos, private_seed_chain, serialize_proof, verify_pokos,
 };
 
-fn main() -> Result<(), String> {
+fn main() -> Result<(), Box<dyn Error>> {
     let seed: Seed = [7_u8; 32];
     // A placeholder.  A deployment binds the proof to what it authorizes, for example a
     // hash of the post-quantum public key that takes over the account.
@@ -15,12 +16,12 @@ fn main() -> Result<(), String> {
     let proving_time = proving_start.elapsed();
 
     let verification_start = Instant::now();
-    verify_pokos(&proof).map_err(|err| format!("verification failed: {err:?}"))?;
+    verify_pokos(&proof)?;
     let verification_time = verification_start.elapsed();
 
     let encoded = serialize_proof(&proof);
-    let decoded = deserialize_proof(&encoded).map_err(|err| format!("decode failed: {err:?}"))?;
-    verify_pokos(&decoded).map_err(|err| format!("round-trip verification failed: {err:?}"))?;
+    let decoded = deserialize_proof(&encoded)?;
+    verify_pokos(&decoded)?;
 
     println!("commit_of_seed: {:02x?}", proof.statement.commit_of_seed);
     println!("public_key: {:02x?}", proof.statement.public_key);

@@ -6,8 +6,8 @@
 
 use crate::sha512::prove_seed_chain;
 use crate::{
-    COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, PublicKeyBytes, Seed, SeedChainProofEnvelope,
-    SeedChainStatement, encode_domain_message, sha512,
+    COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, ProveError, PublicKeyBytes, Seed,
+    SeedChainProofEnvelope, SeedChainStatement, encode_domain_message, sha512,
 };
 use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
 
@@ -42,9 +42,9 @@ pub fn statement_from_seed(seed: Seed, context: Context) -> SeedChainStatement {
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if the STARK prover fails (e.g. internal Plonky3
-/// error) or if the proof settings do not meet the minimum verifier policy.
-pub fn gen_pokos(seed: Seed, context: Context) -> Result<SeedChainProofEnvelope, String> {
+/// Returns a [`ProveError`] if the Plonky3 prover fails or the proof cannot be encoded.
+/// Neither happens for an honest run under the built-in settings.
+pub fn gen_pokos(seed: Seed, context: Context) -> Result<SeedChainProofEnvelope, ProveError> {
     Ok(SeedChainProofEnvelope {
         statement: statement_from_seed(seed, context),
         proof: prove_seed_chain(seed, context)?,

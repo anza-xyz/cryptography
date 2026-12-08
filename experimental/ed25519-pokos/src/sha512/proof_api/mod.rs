@@ -206,15 +206,3 @@ pub(crate) fn meets_minimum_verifier_policy(settings: ProofSettings) -> bool {
         && settings.commit_proof_of_work_bits >= MIN_VERIFIER_COMMIT_POW_BITS
         && settings.query_proof_of_work_bits >= MIN_VERIFIER_QUERY_POW_BITS
 }
-
-/// Validates `settings` for use as prover inputs.
-///
-/// Returns `Err` if the settings do not meet the minimum verifier policy,
-/// preventing the prover from producing a proof that the verifier would
-/// immediately reject.
-pub(crate) fn validate_settings_for_proving(settings: ProofSettings) -> Result<(), String> {
-    if !meets_minimum_verifier_policy(settings) {
-        return Err("proof settings do not meet minimum verifier policy".to_string());
-    }
-    Ok(())
-}

@@ -40,8 +40,10 @@
 //! let proof = deserialize_proof(&bytes)?;
 //! assert_eq!(proof.statement.context, context);
 //! verify_pokos(&proof)?;
-//! # Ok::<(), String>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+
+use std::fmt;
 
 use sha2::{Digest, Sha512};
 
@@ -153,12 +155,43 @@ pub struct SeedChainProofEnvelope {
     pub proof: Vec<u8>,
 }
 
+/// Errors returned by [`gen_pokos`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProveError {
+    /// The Plonky3 prover failed.  Holds its message.
+    Prover(String),
+    /// The proof could not be encoded, for example because it is larger than the
+    /// verifier would decode.  Holds the encoder's message.
+    Encoding(String),
+}
+
+impl fmt::Display for ProveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Prover(message) => write!(f, "the STARK prover failed: {message}"),
+            Self::Encoding(message) => write!(f, "the proof could not be encoded: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ProveError {}
+
 /// Errors returned by [`verify_pokos`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerifyError {
     /// The STARK proof is invalid or does not match the public statement.
     InvalidProof,
 }
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidProof => f.write_str("the proof does not verify for the statement"),
+        }
+    }
+}
+
+impl std::error::Error for VerifyError {}
 
 /// Errors returned by [`deserialize_proof`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +203,18 @@ pub enum DeserializeError {
     /// The byte slice contains extra data after the last expected field.
     TrailingBytes,
 }
+
+impl fmt::Display for DeserializeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Truncated => "the serialized proof is truncated",
+            Self::InvalidMagic => "the serialized proof has an unknown format version",
+            Self::TrailingBytes => "the serialized proof has trailing bytes",
+        })
+    }
+}
+
+impl std::error::Error for DeserializeError {}
 
 pub use prover::{commit_of_seed, gen_pokos, public_key, statement_from_seed};
 pub use verifier::{deserialize_proof, serialize_proof, verify_pokos};
