@@ -57,10 +57,11 @@ pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
 ///
 /// Both prover and verifier must use identical settings.
 ///
-/// The defaults give the smallest proof found that reaches 100 bits of conjectured security
-/// under Plonky3's estimator, trading prover memory for size: a `2^13` blowup needs about
-/// 11 GB at peak and cuts the queries to 7.  No grinding site asks for more than
-/// [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an audited policy.
+/// The defaults reach 100 bits of conjectured security under Plonky3's estimator with 9
+/// queries, at the smallest blowup that allows so few: `2^10`, which needs about 6 GB at
+/// peak.  A `2^12` blowup saves one more query for four times the memory.  No grinding
+/// site asks for more than [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an
+/// audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sha512ProofSettings {
     /// Log2 of FRI blowup factor.
@@ -89,10 +90,10 @@ pub struct Sha512ProofSettings {
 impl Default for Sha512ProofSettings {
     fn default() -> Self {
         Self {
-            log_blowup: 13,
+            log_blowup: 10,
             log_final_poly_len: 6,
             max_log_arity: 4,
-            num_queries: 7,
+            num_queries: 9,
             commit_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
             query_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
             batch_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
