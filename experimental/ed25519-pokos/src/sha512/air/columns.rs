@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! ┌─ Limbs ────────────────────────── cols 0 – 63 ──────────────────────────────────────┐
-//! │  16 words × 4 limbs (16-bit each) = 64 columns                                      │
+//! │  15 words × 4 limbs (16-bit each) = 60 columns                                      │
 //! ├─ Carries ───────────────────────────────────────────────────────────────────────────┤
 //! │  Carry_T1 (4), Carry_T2 (4), Carry_A (4), Carry_E (4)  = 16 columns                 │
 //! ├─ Lags ──────────────────────────────────────────────────────────────────────────────┤
@@ -20,7 +20,7 @@
 //! │  64 bits × {A, B, C, E, F, G} = 384 columns                                         │
 //! │  64 bits × {lag1, lag14} = 128 columns                                              │
 //! ├─ Range-proof bits ──────────────────────────────────────────────────────────────────┤
-//! │  RANGE_SOURCES sources × 16 bits each (W/K/T1/T2 limbs)                             │
+//! │  RANGE_SOURCES sources × 16 bits each (W/T1/T2 limbs)                               │
 //! ├─ Carry bits ────────────────────────────────────────────────────────────────────────┤
 //! │  Minimal-width carry bit decompositions (T1=3 bits, T2/A/E=1 bit, sched=2 bits)     │
 //! ├─ Private payload ───────────────────────────────────────────────────────────────────┤
@@ -64,22 +64,23 @@ pub(super) const WORD_G: usize = 6;
 pub(super) const WORD_H: usize = 7;
 /// Logical word id for current message schedule word W[i].
 pub(super) const WORD_W: usize = 8;
-/// Logical word id for round constant K[i].
-pub(super) const WORD_K: usize = 9;
 /// Logical word id for Σ0(a).
-pub(super) const WORD_SIGMA0: usize = 10;
+pub(super) const WORD_SIGMA0: usize = 9;
 /// Logical word id for Σ1(e).
-pub(super) const WORD_SIGMA1: usize = 11;
+pub(super) const WORD_SIGMA1: usize = 10;
 /// Logical word id for Ch(e, f, g).
-pub(super) const WORD_CH: usize = 12;
+pub(super) const WORD_CH: usize = 11;
 /// Logical word id for Maj(a, b, c).
-pub(super) const WORD_MAJ: usize = 13;
+pub(super) const WORD_MAJ: usize = 12;
 /// Logical word id for T1.
-pub(super) const WORD_T1: usize = 14;
+pub(super) const WORD_T1: usize = 13;
 /// Logical word id for T2.
-pub(super) const WORD_T2: usize = 15;
+pub(super) const WORD_T2: usize = 14;
 /// Total number of logical words tracked in limbs.
-pub(super) const WORD_COUNT: usize = 16;
+///
+/// The round constant K[i] is not among them: it is public, so the constraints read it
+/// from a periodic column instead of the trace.
+pub(super) const WORD_COUNT: usize = 15;
 
 // ─── Limb columns ────────────────────────────────────────────────────────────
 
@@ -155,7 +156,7 @@ pub(super) const BIT_G_BASE: usize = BIT_F_BASE + 64;
 /// `D` and `H` need no range proof either.  On the first row of a segment they are bound
 /// to the initial state, and on every later round row they are copies of the previous
 /// row's `C` and `G`, which that row's Boolean decomposition already keeps in range.
-pub(super) const RANGED_WORDS: [usize; 4] = [WORD_W, WORD_K, WORD_T1, WORD_T2];
+pub(super) const RANGED_WORDS: [usize; 3] = [WORD_W, WORD_T1, WORD_T2];
 
 /// Number of range-proof sources contributed by word limbs.
 pub(super) const RANGED_WORD_SOURCES: usize = RANGED_WORDS.len() * LIMBS_PER_WORD;
@@ -264,7 +265,7 @@ pub(super) fn lag_limb_col(lag: usize, limb: usize) -> usize {
 
 /// Returns the **column** index of range-proof source `source`.
 ///
-/// Maps logical source indices to selected word limbs (`W/K/T1/T2`) in the
+/// Maps logical source indices to selected word limbs (`W/T1/T2`) in the
 /// concrete column that holds the 16-bit value being range-proved.  Used by the
 /// constraint system to assert `source_col == Σ bit_col[source][k] * 2^k`.
 pub(super) fn range_source_col(source: usize) -> usize {

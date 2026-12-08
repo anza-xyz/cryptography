@@ -84,7 +84,7 @@ to an external Ed25519 signature.  The result is far more practical:
 
 | Construction | Proof size (default settings) |
 |---|---|
-| This crate (temporary) | ~105 KB |
+| This crate (temporary) | ~92 KB |
 | Fully end-to-end | not yet practical |
 
 ## Crate layout
@@ -151,11 +151,11 @@ Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
 ```
 commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
 hash_of_sk: [52, 5c, 52, 0a, 8a, 61, bf, 28, df, 5b, a5, 4e, 31, fe, 53, 2d, 43, 3a, 35, 91, 5d, 6e, 78, 71, 4f, 01, 4c, de, c7, d8, 5f, 48, 9e, 91, a4, 3a, c9, be, 1b, ce, 63, a1, 15, 79, 84, 14, b4, ef, 06, c6, ec, c9, 60, 78, 0a, 52, 0c, ff, 48, d8, 75, fd, 6a, 67]
-proving_time_ms: 677
-verification_time_ms: 2
+proving_time_ms: 583
+verification_time_ms: 1
 air_trace_rows: 512
-air_trace_cols: 1108
-proof_bytes: 105217
+air_trace_cols: 912
+proof_bytes: 91505
 verification: ok
 ```
 
@@ -166,20 +166,20 @@ few hundred bytes from run to run, because the proof is randomized.
 
 The default `Sha512ProofSettings` minimize proof size at 100 bits of
 conjectured security, as Plonky3's estimator computes it (a unit test checks
-this).  Every FRI query opens a full row of the ~1100-column trace, so the
+this).  Every FRI query opens a full row of the ~900-column trace, so the
 proof is dominated by the query count; the defaults buy queries down with a
 `2^10` blowup.  Grinding is capped at 12 bits per site, so it adds only
 milliseconds:
 
 | log blowup | Queries | Proof size | Prover peak memory | Proving time |
 |---|---|---|---|---|
-| 8 | 12 | ~123 KB | ~1.4 GB | ~0.2 s |
-| 9 | 10 | ~111 KB | ~2.7 GB | ~0.35 s |
-| **10 (default)** | **9** | **~105 KB** | **~5.5 GB** | **~0.7 s** |
+| 8 | 12 | ~108 KB | ~1.2 GB | ~0.2 s |
+| 9 | 10 | ~97 KB | ~2.3 GB | ~0.3 s |
+| **10 (default)** | **9** | **~92 KB** | **~4.7 GB** | **~0.6 s** |
 
 Prover memory doubles with each step of blowup.  Measured on an Apple
 M-series laptop.  The verifier is unaffected: it commits to nothing and
-verifies in a couple of milliseconds.
+verifies in a millisecond or two.
 
 ## Current implementation status
 

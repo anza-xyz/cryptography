@@ -10,10 +10,13 @@ use super::columns::{
 use super::trace_builder::word_limbs;
 use crate::sha512::constants::INITIAL_STATE;
 
+/// Constrains `out = ops[0] + ops[1] + ops[2] + ops[3] + constant` modulo 2⁶⁴, where
+/// `constant` gives the limbs of a word that is not a trace column.
 pub(super) fn constrain_add_5_limbs<AB: AirBuilder<F = KoalaBear>>(
     builder: &mut AB,
     row: &[AB::Var],
-    ops: [usize; 5],
+    ops: [usize; 4],
+    constant: [AB::Expr; LIMBS_PER_WORD],
     out: usize,
     carry_base: usize,
 ) {
@@ -27,7 +30,7 @@ pub(super) fn constrain_add_5_limbs<AB: AirBuilder<F = KoalaBear>>(
             + row[limb_col(ops[1], limb)]
             + row[limb_col(ops[2], limb)]
             + row[limb_col(ops[3], limb)]
-            + row[limb_col(ops[4], limb)]
+            + constant[limb].clone()
             + carry_in;
         let rhs = row[limb_col(out, limb)] + carry_out * two16;
         builder.assert_eq(sum, rhs);

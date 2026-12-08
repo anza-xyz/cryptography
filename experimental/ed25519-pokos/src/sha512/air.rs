@@ -140,13 +140,6 @@ where
         let next = main.next_slice();
 
         for limb in 0..LIMBS_PER_WORD {
-            // Bind K exactly as a 64-bit value, not just modulo the base field.
-            builder.assert_zero(
-                sel(PERIODIC_ROUND_SELECTOR)
-                    * (local[limb_col(WORD_K, limb)] - sel(PERIODIC_K_BASE + limb)),
-            );
-        }
-        for limb in 0..LIMBS_PER_WORD {
             // Bind W[0..15] exactly as 64-bit words from the instance.
             builder.assert_zero(
                 sel(PERIODIC_FIXED_INIT_W_SELECTOR)
@@ -307,7 +300,8 @@ where
         constrain_add_5_limbs(
             &mut transition,
             local,
-            [WORD_H, WORD_SIGMA1, WORD_CH, WORD_K, WORD_W],
+            [WORD_H, WORD_SIGMA1, WORD_CH, WORD_W],
+            core::array::from_fn(|limb| sel(PERIODIC_K_BASE + limb)),
             WORD_T1,
             CARRY_T1_BASE,
         );
@@ -389,7 +383,7 @@ impl Sha512Circuit {
     /// ## Row structure
     ///
     /// * **Rows 0–79** (round rows): For each SHA-512 round `i`, fills in the
-    ///   16-bit limb decompositions for all tracked words (a..h, W, K, Σ0, Σ1, Ch, Maj, T1, T2),
+    ///   16-bit limb decompositions for all tracked words (a..h, W, Σ0, Σ1, Ch, Maj, T1, T2),
     ///   carry values for each limb-wise addition (T1, T2, A, E,
     ///   and schedule), 64-bit Boolean decompositions for bitwise operations, and the
     ///   corresponding range-proof bit columns.
@@ -409,14 +403,15 @@ impl Sha512Circuit {
     ///
     /// | Group | Column range | Purpose |
     /// |-------|-------------|---------|
-    /// | Limbs | 0–63 | 4 × 16-bit decomposition per word |
-    /// | Carries | 64–79 | Per-limb carries for T1, T2, A, E additions |
-    /// | Lag limbs | 80–143 | Previous 16 W values, 4 limbs each |
-    /// | Sched carries | 144–147 | Carries for the W recurrence |
-    /// | Bits | 148–531 | 64-bit Boolean decompositions for a,b,c,e,f,g |
-    /// | Lag sigma bits | 532–659 | 64-bit decomposition for lag1 and lag14 |
-    /// | Range bits | 660–1043 | 16-bit range proofs for D/H/W/K/T1/T2 limbs |
-    /// | Carry bits | 1044–1075 | Minimal-width carry bit decompositions |
+    /// | Limbs | 0–59 | 4 × 16-bit decomposition per word |
+    /// | Carries | 60–75 | Per-limb carries for T1, T2, A, E additions |
+    /// | Lag limbs | 76–139 | Previous 16 W values, 4 limbs each |
+    /// | Sched carries | 140–143 | Carries for the W recurrence |
+    /// | Bits | 144–527 | 64-bit Boolean decompositions for a,b,c,e,f,g |
+    /// | Lag sigma bits | 528–655 | 64-bit decomposition for lag1 and lag14 |
+    /// | Range bits | 656–847 | 16-bit range proofs for W/T1/T2 limbs |
+    /// | Carry bits | 848–879 | Minimal-width carry bit decompositions |
+    /// | Private payload | 880–911 | seed and sk_seed limbs (set by the seed-chain assembly) |
     pub fn build_plonky3_air_trace(trace: &BlockTrace) -> RowMajorMatrix<KoalaBear> {
         let mut values = Vec::with_capacity(TRACE_ROWS * AIR_WIDTH);
         let mut lags = [0_u64; LAG_COUNT];
@@ -452,8 +447,8 @@ impl Sha512Circuit {
 
             let mut row = [KoalaBear::ZERO; AIR_WIDTH];
             let words = [
-                s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], word, constant, sigma0, sigma1,
-                choose, majority, t1, t2,
+                s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], word, sigma0, sigma1, choose,
+                majority, t1, t2,
             ];
             for (w, &value) in words.iter().enumerate() {
                 set_word_limbs(&mut row, w, value);

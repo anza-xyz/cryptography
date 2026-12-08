@@ -59,7 +59,7 @@ pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
 ///
 /// The defaults give the smallest proof found that reaches 100 bits of conjectured security
 /// under Plonky3's estimator, trading prover memory for size: a `2^10` blowup needs about
-/// 6 GB at peak and cuts the queries to 9.  No grinding site asks for more than
+/// 5 GB at peak and cuts the queries to 9.  No grinding site asks for more than
 /// [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sha512ProofSettings {

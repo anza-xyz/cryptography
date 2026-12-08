@@ -5,8 +5,8 @@ use super::columns::{
     AIR_WIDTH, BIT_A_BASE, BIT_B_BASE, BIT_C_BASE, BIT_E_BASE, BIT_F_BASE, BIT_G_BASE,
     CARRY_A_BASE, CARRY_E_BASE, CARRY_T1_BASE, CARRY_T2_BASE, LAG_COUNT, LAG_LIMB_BASE,
     LIMBS_PER_WORD, RANGE_BITS_PER_SOURCE, RANGE_SOURCES, SCHED_CARRY_BASE, WORD_A, WORD_B, WORD_C,
-    WORD_CH, WORD_E, WORD_F, WORD_G, WORD_K, WORD_MAJ, WORD_SIGMA0, WORD_SIGMA1, WORD_T1, WORD_T2,
-    WORD_W, carry_bit_col, carry_bit_width, lag_limb_col, limb_col, private_seed_limb_col,
+    WORD_CH, WORD_E, WORD_F, WORD_G, WORD_MAJ, WORD_SIGMA0, WORD_SIGMA1, WORD_T1, WORD_T2, WORD_W,
+    carry_bit_col, carry_bit_width, lag_limb_col, limb_col, private_seed_limb_col,
     private_sk_limb_col, range_bit_col, range_source_col,
 };
 use super::columns::{LAG1_BIT_BASE, LAG14_BIT_BASE};
@@ -87,7 +87,6 @@ pub(super) fn seed_padding_helpers(row: &mut [KoalaBear; AIR_WIDTH]) {
     let (_, carry_e) = add_with_carries_2(d, t1);
 
     set_word_limbs(row, WORD_W, 0);
-    set_word_limbs(row, WORD_K, 0);
     set_word_limbs(row, WORD_SIGMA0, 0);
     set_word_limbs(row, WORD_SIGMA1, 0);
     set_word_limbs(row, WORD_CH, 0);
