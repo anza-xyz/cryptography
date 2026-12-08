@@ -154,7 +154,7 @@ hash_of_sk: [52, 5c, 52, 0a, 8a, 61, bf, 28, df, 5b, a5, 4e, 31, fe, 53, 2d, 43,
 proving_time_ms: 1436
 verification_time_ms: 1
 air_trace_rows: 512
-air_trace_cols: 1076
+air_trace_cols: 1120
 proof_bytes: 193549
 verification: ok
 ```

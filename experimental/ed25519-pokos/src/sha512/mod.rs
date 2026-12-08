@@ -21,6 +21,7 @@ mod private_seed_chain;
 mod proof_api;
 mod trace;
 
+pub(crate) use air::AIR_WIDTH;
 pub use circuit::Sha512Circuit;
 pub use constants::INITIAL_STATE;
 pub(crate) use proof_api::{

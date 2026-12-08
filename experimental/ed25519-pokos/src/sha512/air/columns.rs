@@ -232,7 +232,7 @@ pub(super) const PRIVATE_SEED_LIMB_BASE: usize = PREP_PAYLOAD_WORD3_SELECTOR_COL
 pub(super) const PRIVATE_SK_LIMB_BASE: usize = PRIVATE_SEED_LIMB_BASE + 4 * LIMBS_PER_WORD;
 
 /// Total number of columns in the AIR trace (main and preprocessed share the same width).
-pub(super) const AIR_WIDTH: usize = PRIVATE_SK_LIMB_BASE + 4 * LIMBS_PER_WORD;
+pub(crate) const AIR_WIDTH: usize = PRIVATE_SK_LIMB_BASE + 4 * LIMBS_PER_WORD;
 
 // ─── Preprocessed selector columns (at the tail of the shared column space) ──
 
