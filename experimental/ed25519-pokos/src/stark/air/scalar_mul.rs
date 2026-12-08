@@ -69,7 +69,7 @@ use super::columns::{
     SEGMENT_ROWS,
 };
 use crate::curve::{FIELD_BITS, WINDOW_COUNT, WINDOW_ENTRIES, base_table};
-use crate::segments::ACTIVE_SEGMENT_COUNT;
+use crate::segments::SEGMENT_COUNT;
 
 // ─── Rows ────────────────────────────────────────────────────────────────────
 
@@ -81,7 +81,7 @@ pub(super) const STEP_ROWS: usize = 11;
 pub(crate) const SCALAR_MUL_ROWS: usize = WINDOW_COUNT * STEP_ROWS + 1;
 
 /// First row of the scalar multiplication.
-pub(super) const FIRST_ROW: usize = ACTIVE_SEGMENT_COUNT * SEGMENT_ROWS;
+pub(super) const FIRST_ROW: usize = SEGMENT_COUNT * SEGMENT_ROWS;
 
 /// Row that shows the final `x` is reduced and binds its parity.
 pub(super) const FINAL_X_ROW: usize = FIRST_ROW + WINDOW_COUNT * STEP_ROWS - 1;

@@ -10,7 +10,7 @@ use super::columns::{
     SCHED_STAGE_SMALL_SIGMA0, SCHED_STAGE_SMALL_SIGMA1, SCHED_STAGE_WORD, SCHED_STAGES, WORD_BITS,
     feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
-use crate::FIXED_BLOCK_WORDS;
+use crate::segments::BLOCK_WORDS;
 use crate::stark::sha512::BlockTrace;
 use crate::stark::sha512::constants::{INITIAL_STATE, K};
 use crate::stark::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
@@ -72,7 +72,7 @@ pub(super) fn write_compression(rows: &mut [Row], trace: &BlockTrace) {
         set_carry_bits(row, CARRY_E_BIT_BASE, ROUND_CARRY_BITS, carries(next_e));
 
         // The next row takes its `W` from the recurrence once the block words run out.
-        if (FIXED_BLOCK_WORDS..ROUNDS).contains(&(i + 1)) {
+        if (BLOCK_WORDS..ROUNDS).contains(&(i + 1)) {
             let next_word = pipeline[SCHED_STAGES - 1];
             set_carry_bits(
                 row,

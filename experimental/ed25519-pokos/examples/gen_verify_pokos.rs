@@ -2,7 +2,8 @@ use std::error::Error;
 use std::time::Instant;
 
 use ed25519_pokos::{
-    Context, Seed, deserialize_proof, gen_pokos, segments, serialize_proof, verify_pokos,
+    Context, Seed, TRACE_COLS, TRACE_ROWS, deserialize_proof, gen_pokos, serialize_proof,
+    verify_pokos,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -28,8 +29,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("context: {:02x?}", proof.statement.context);
     println!("proving_time_ms: {}", proving_time.as_millis());
     println!("verification_time_ms: {}", verification_time.as_millis());
-    println!("air_trace_rows: {}", segments::ACTIVE_AIR_TRACE_ROWS);
-    println!("air_trace_cols: {}", segments::ACTIVE_AIR_TRACE_COLS);
+    println!("air_trace_rows: {}", TRACE_ROWS);
+    println!("air_trace_cols: {}", TRACE_COLS);
     println!("proof_bytes: {}", encoded.len());
     println!("verification: ok");
 

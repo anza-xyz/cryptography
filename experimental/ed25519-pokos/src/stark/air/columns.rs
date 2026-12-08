@@ -162,7 +162,7 @@ pub(super) const CARRY_SCHED_BIT_BASE: usize = CARRY_E_BIT_BASE + LIMBS_PER_WORD
 // ─── Private payload columns ─────────────────────────────────────────────────
 
 /// Number of 64-bit words in the 32-byte private payload of a segment.
-pub(super) const PAYLOAD_WORDS: usize = 4;
+pub(super) use crate::segments::PAYLOAD_WORDS;
 
 /// First column of the private payload register; see [`payload_col`].
 ///

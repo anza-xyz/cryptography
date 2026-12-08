@@ -107,7 +107,7 @@ pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] 
 /// selector metadata.  All of it is public and fixed by the protocol, so the prover and
 /// the verifier build the same AIR without exchanging anything.
 #[derive(Clone, Debug)]
-pub struct SeedChainAir {
+pub(crate) struct SeedChainAir {
     periodic: &'static [Vec<KoalaBear>],
 }
 
@@ -349,5 +349,10 @@ pub(crate) struct SeedChainTrace {
 
 pub(crate) use seed_chain::build_seed_chain_trace;
 
-pub(crate) use columns::{AIR_WIDTH, SEGMENT_ROWS};
-pub(crate) use scalar_mul::SCALAR_MUL_ROWS;
+/// Number of rows of the trace: the SHA-512 segments, then the scalar multiplication,
+/// padded to a power of two.
+pub const TRACE_ROWS: usize =
+    (scalar_mul::FIRST_ROW + scalar_mul::SCALAR_MUL_ROWS).next_power_of_two();
+
+/// Number of columns of the trace.
+pub const TRACE_COLS: usize = columns::AIR_WIDTH;

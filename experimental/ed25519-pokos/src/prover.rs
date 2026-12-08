@@ -4,19 +4,21 @@
 //! [`gen_pokos`] runs the STARK prover and wraps the result into a
 //! [`SeedChainProofEnvelope`].
 
+use crate::segments::commit_message;
 use crate::stark::prove_seed_chain;
 use crate::{
-    COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, ProveError, PublicKeyBytes, Seed,
-    SeedChainProofEnvelope, SeedChainStatement, encode_domain_message, sha512,
+    Context, DigestBytes, ProveError, PublicKeyBytes, Seed, SeedChainProofEnvelope,
+    SeedChainStatement,
 };
+use sha2::{Digest, Sha512};
 use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
 
-/// Computes the public seed commitment: `SHA512(COMMIT_OF_SEED_DOMAIN || seed)`.
+/// Computes the public seed commitment: `SHA512(domain_commit || seed)`.
 ///
 /// This is the value published as `commit_of_seed` in the [`SeedChainStatement`].
 /// It binds the proof to a specific seed without revealing it.
 pub fn commit_of_seed(seed: Seed) -> DigestBytes {
-    sha512(&encode_domain_message(&COMMIT_OF_SEED_DOMAIN, &seed))
+    Sha512::digest(commit_message(seed)).into()
 }
 
 /// Computes the Ed25519 public key whose secret key is `seed`, as RFC 8032 defines it.

@@ -5,8 +5,7 @@ use p3_field::coset::TwoAdicMultiplicativeCoset;
 use p3_uni_stark::{AirLayout, ConjecturedSecurity, OpeningShape, StarkSecurityParams};
 
 use super::{NUM_RANDOM_CODEWORDS, ProofSettings, Val, fri_parameters};
-use crate::segments::ACTIVE_AIR_TRACE_ROWS;
-use crate::stark::air::SeedChainAir;
+use crate::stark::air::{SeedChainAir, TRACE_ROWS};
 
 /// log2 of the challenge field's size: four KoalaBear coordinates.
 const CHALLENGE_FIELD_BITS: usize = 124;
@@ -17,7 +16,7 @@ const TARGET_CONJECTURED_BITS: usize = 100;
 
 /// Conjectured security, in bits, of a seed-chain proof made with `settings`.
 fn conjectured_security_bits(settings: ProofSettings) -> usize {
-    let degree_bits = ACTIVE_AIR_TRACE_ROWS.trailing_zeros() as usize;
+    let degree_bits = TRACE_ROWS.trailing_zeros() as usize;
     let air = SeedChainAir::seed_chain();
     let fri = fri_parameters(settings, ());
     let params = StarkSecurityParams::from_air::<Val, super::Challenge, _>(

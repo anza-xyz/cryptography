@@ -91,8 +91,9 @@ src/
     air/scalar_mul*.rs — rows, constraints and trace of the scalar multiplication
 ```
 
-The `prover` and `verifier` modules are intentionally separated so that a
-verifier binary need not link any prover code.
+The public API is what `lib.rs` re-exports: the statement and envelope types,
+`gen_pokos`, `verify_pokos`, and the wire format.  Everything else is private
+to the crate.
 
 ## Wire format
 
@@ -157,7 +158,7 @@ kilobyte or so from run to run, because the proof is randomized.
 
 ## Proof size and prover cost
 
-The default `ProofSettings` reach 100 bits of conjectured security, as
+The built-in `ProofSettings` reach 100 bits of conjectured security, as
 Plonky3's estimator computes it (a unit test checks this).  Every FRI query
 opens a full row of the 457-column trace, so the proof grows with the query
 count, and a larger blowup buys queries down at the price of prover memory.
@@ -179,7 +180,6 @@ base-point table and the multiplication constraints, and takes about 75 ms.
   a single proof, with `public_key` as a public input.
 - The reference arithmetic that builds the witness and the base-point table is
   not constant time.
-- The proof settings (`ProofSettings`) are configurable, but the
-  verifier enforces minimum security thresholds and rejects proofs produced
-  with weaker parameters.
+- The proof settings (`ProofSettings`) are fixed by the crate.  A proof does
+  not carry them, and one made under other settings does not verify.
 - The construction is experimental and unaudited.

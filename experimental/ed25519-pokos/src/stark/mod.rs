@@ -12,5 +12,5 @@ mod encoding;
 mod proof;
 mod sha512;
 
-pub(crate) use air::{AIR_WIDTH, SCALAR_MUL_ROWS, SEGMENT_ROWS};
+pub use air::{TRACE_COLS, TRACE_ROWS};
 pub(crate) use proof::{prove_seed_chain, verify_seed_chain};

@@ -7,7 +7,7 @@
 /// When chaining blocks (e.g. in [`crate::prove_message`]), the output state of each block
 /// becomes the input state of the next block; callers do not need to supply `INITIAL_STATE`
 /// for subsequent blocks directly — the multi-block API handles chaining automatically.
-pub const INITIAL_STATE: [u64; 8] = [
+pub(crate) const INITIAL_STATE: [u64; 8] = [
     0x6a09e667f3bcc908,
     0xbb67ae8584caa73b,
     0x3c6ef372fe94f82b,

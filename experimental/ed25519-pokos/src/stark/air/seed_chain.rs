@@ -9,21 +9,20 @@ use super::{
     PERIODIC_COMMIT_FINAL_SELECTOR, PERIODIC_EXPAND_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR,
     PERIODIC_K_BASE, PERIODIC_PAYLOAD_WORD0_SELECTOR, PERIODIC_ROUND_SELECTOR,
     PERIODIC_SCHEDULE_SELECTOR, PERIODIC_SHA_ROW_SELECTOR, PERIODIC_W_BASE, PUBLIC_VALUE_COUNT,
-    ROUNDS, SEGMENT_ROWS, SeedChainTrace, state_public_values, word_limbs, write_compression,
-    write_feed_forward_carries, write_payload,
+    ROUNDS, SEGMENT_ROWS, SeedChainTrace, TRACE_ROWS, state_public_values, word_limbs,
+    write_compression, write_feed_forward_carries, write_payload,
 };
+use crate::Seed;
 use crate::segments::{
-    ACTIVE_AIR_TRACE_ROWS, ACTIVE_SEGMENT_COUNT, SegmentKind, payload_words, segment_block,
-    segment_layout,
+    BLOCK_WORDS, SEGMENT_COUNT, SegmentKind, block_words, payload_words, segment_block,
 };
 use crate::stark::sha512::compress_block;
-use crate::{FIXED_BLOCK_WORDS, Seed};
 
 /// Row of a segment that holds the working state after the last round.
 const FINAL_ROW: usize = ROUNDS;
 
 /// The segments in trace order.
-const SEGMENTS: [SegmentKind; ACTIVE_SEGMENT_COUNT] = [SegmentKind::Commit, SegmentKind::Expand];
+const SEGMENTS: [SegmentKind; SEGMENT_COUNT] = [SegmentKind::Commit, SegmentKind::Expand];
 
 /// Builds the periodic columns of the seed-chain AIR.
 ///
@@ -31,18 +30,18 @@ const SEGMENTS: [SegmentKind; ACTIVE_SEGMENT_COUNT] = [SegmentKind::Commit, Segm
 /// padding words of each segment, the base-point table and the row roles.  Rows past the
 /// scalar multiplication are all zero, which switches every selected constraint off there.
 pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
-    let mut columns = vec![vec![KoalaBear::ZERO; ACTIVE_AIR_TRACE_ROWS]; PERIODIC_WIDTH];
+    let mut columns = vec![vec![KoalaBear::ZERO; TRACE_ROWS]; PERIODIC_WIDTH];
 
     for (seg, kind) in SEGMENTS.into_iter().enumerate() {
         // The payload words are private and never read from here, so any payload will do.
-        let block_words = segment_layout(kind, [0; 32]).block_words;
+        let block_words = block_words(segment_block(kind, [0; 32]));
         let payload_start = kind.payload_word_start();
         let payload_rows = payload_start..payload_start + PAYLOAD_WORDS;
 
         for row in 0..SEGMENT_ROWS {
             let mut set =
                 |col: usize, value: KoalaBear| columns[col][seg * SEGMENT_ROWS + row] = value;
-            let is_fixed_w = row < FIXED_BLOCK_WORDS && !payload_rows.contains(&row);
+            let is_fixed_w = row < BLOCK_WORDS && !payload_rows.contains(&row);
 
             if row < ROUNDS {
                 for (limb, value) in word_limbs(K[row]).into_iter().enumerate() {
@@ -67,7 +66,7 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
             );
             set(
                 PERIODIC_SCHEDULE_SELECTOR,
-                KoalaBear::from_bool((FIXED_BLOCK_WORDS..ROUNDS).contains(&(row + 1))),
+                KoalaBear::from_bool((BLOCK_WORDS..ROUNDS).contains(&(row + 1))),
             );
             for word in 0..PAYLOAD_WORDS {
                 set(
@@ -97,7 +96,7 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
 /// This lays out the two padded SHA-512 blocks and the scalar multiplication.  It does
 /// not run the prover.
 pub(crate) fn build_seed_chain_trace(seed: Seed) -> SeedChainTrace {
-    let mut main_values = vec![KoalaBear::ZERO; ACTIVE_AIR_TRACE_ROWS * AIR_WIDTH];
+    let mut main_values = vec![KoalaBear::ZERO; TRACE_ROWS * AIR_WIDTH];
     let rows = main_values.as_chunks_mut::<AIR_WIDTH>().0;
     let mut public_values = [KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
     let (commit_public, public_key) = public_values.split_at_mut(DIGEST_LIMBS);
@@ -276,7 +275,7 @@ mod tests {
         assert!(rows_satisfy_constraints(
             &honest.trace,
             &honest.public_values,
-            0..ACTIVE_AIR_TRACE_ROWS
+            0..TRACE_ROWS
         ));
     }
 
@@ -413,7 +412,7 @@ mod tests {
             (0, [7; 32]),
             (FIRST_ROW - 1, [7; 32]),
             (FIRST_ROW, scalar),
-            (ACTIVE_AIR_TRACE_ROWS - 1, scalar),
+            (TRACE_ROWS - 1, scalar),
         ] {
             assert_eq!(
                 rows[row][PAYLOAD_BASE..SCALAR_MUL_EXTRA_BASE],

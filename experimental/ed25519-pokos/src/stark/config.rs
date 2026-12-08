@@ -15,7 +15,7 @@ use rand::rngs::StdRng;
 #[cfg(test)]
 mod security;
 
-pub type Val = KoalaBear;
+pub(crate) type Val = KoalaBear;
 type ByteHash = Keccak256Hash;
 type FieldHash = SerializingHasher<ByteHash>;
 type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, 32>;
@@ -42,10 +42,10 @@ const MIN_VERIFIER_QUERY_POW_BITS: usize = 1;
 const MAX_DEFAULT_GRINDING_BITS: usize = 12;
 
 /// Concrete Plonky3 STARK configuration used by this crate.
-pub type SeedChainStarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
+pub(crate) type SeedChainStarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
 
 /// A serialisable Plonky3 STARK proof under [`SeedChainStarkConfig`].
-pub type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
+pub(crate) type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 
 /// FRI and transcript parameters for the STARK prover and verifier.
 ///
@@ -58,28 +58,28 @@ pub type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 /// site asks for more than [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an
 /// audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProofSettings {
+pub(crate) struct ProofSettings {
     /// Log2 of FRI blowup factor.
-    pub log_blowup: usize,
+    pub(crate) log_blowup: usize,
     /// Log2 of FRI final polynomial length.
-    pub log_final_poly_len: usize,
+    pub(crate) log_final_poly_len: usize,
     /// Log2 of the largest FRI folding arity.
-    pub max_log_arity: usize,
+    pub(crate) max_log_arity: usize,
     /// Number of FRI queries.
-    pub num_queries: usize,
+    pub(crate) num_queries: usize,
     /// Commit-phase proof-of-work bits.
-    pub commit_proof_of_work_bits: usize,
+    pub(crate) commit_proof_of_work_bits: usize,
     /// Query-phase proof-of-work bits.
-    pub query_proof_of_work_bits: usize,
+    pub(crate) query_proof_of_work_bits: usize,
     /// Proof-of-work bits ground before the challenge that batches every opened column into
     /// one FRI instance.  That challenge's error grows with the number of opened columns,
     /// which is large for this AIR.
-    pub batch_proof_of_work_bits: usize,
+    pub(crate) batch_proof_of_work_bits: usize,
     /// Height of the Merkle cap sent in place of each root: `2^h` digests per commitment,
     /// `h` fewer per authentication path.
-    pub merkle_cap_height: usize,
+    pub(crate) merkle_cap_height: usize,
     /// Seed for the Fiat-Shamir transcript challenger.
-    pub rng_seed: u64,
+    pub(crate) rng_seed: u64,
 }
 
 impl Default for ProofSettings {

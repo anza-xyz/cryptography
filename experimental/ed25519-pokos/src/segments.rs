@@ -1,40 +1,53 @@
-//! Public types and helpers describing the SHA-512 segments of the seed chain.
+//! The SHA-512 segments of the seed chain: what each one hashes.
 //!
-//! The seed chain is the computation proved by the STARK.  Its first two steps are
-//! SHA-512 evaluations, each a single block:
+//! The first two steps of the chain are SHA-512 evaluations, each a single block:
 //!
 //! ```text
 //! Segment 0 (Commit):  SHA512(COMMIT_OF_SEED_DOMAIN || seed)  → commit_of_seed
 //! Segment 1 (Expand):  SHA512(seed)                           → the Ed25519 scalar, before clamping
 //! ```
 //!
-//! The commit block is 32 bytes of domain label followed by the 32 bytes of the seed.
-//! The key-expansion block is the seed alone, as RFC 8032 prescribes.  The scalar
+//! The commit message is 32 bytes of domain label followed by the 32 bytes of the seed.
+//! The key-expansion message is the seed alone, as RFC 8032 prescribes.  The scalar
 //! multiplication that turns the scalar into the public key follows the segments.
 //!
-//! The types in this module describe this layout at the *witness* level (before the
-//! STARK circuit is involved).
+//! This module works on bytes and words.  The AIR in [`crate::stark`] lays them out as a
+//! trace.
 
-use crate::{
-    COMMIT_OF_SEED_DOMAIN, FIXED_BLOCK_WORDS, PAYLOAD_WORD_COUNT, Seed, block_words,
-    fixed_single_block, key_expansion_block,
-};
+use crate::{ED25519_SEED_LEN, Seed};
 
 /// Number of SHA-512 segments in the seed chain (commit, expand).
-pub const ACTIVE_SEGMENT_COUNT: usize = 2;
+pub(crate) const SEGMENT_COUNT: usize = 2;
 
-/// Total number of AIR trace rows: the two segments, then the scalar multiplication,
-/// padded to a power of two.
-pub const ACTIVE_AIR_TRACE_ROWS: usize = (ACTIVE_SEGMENT_COUNT * crate::stark::SEGMENT_ROWS
-    + crate::stark::SCALAR_MUL_ROWS)
-    .next_power_of_two();
+/// Byte length of one SHA-512 block.
+pub(crate) const BLOCK_LEN: usize = 128;
 
-/// Number of columns in the AIR trace.
-pub const ACTIVE_AIR_TRACE_COLS: usize = crate::stark::AIR_WIDTH;
+/// Number of 64-bit words in one SHA-512 block.
+pub(crate) const BLOCK_WORDS: usize = BLOCK_LEN / 8;
 
-/// Identifies which of the two seed-chain segments a layout or constraint belongs to.
+/// Number of 64-bit words of the 32-byte seed, the private payload of a block.
+pub(crate) const PAYLOAD_WORDS: usize = ED25519_SEED_LEN / 8;
+
+/// Byte length of the domain label that opens the commit message.
+const DOMAIN_LEN: usize = 32;
+
+/// Domain label of the seed commitment, zero-padded to [`DOMAIN_LEN`] bytes.
+const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain(b"ed25519-pokos/commit/v2");
+
+/// Zero-pads `label` to a domain label.  Fails at compile time if the label is too long.
+const fn domain(label: &[u8]) -> [u8; DOMAIN_LEN] {
+    let mut out = [0_u8; DOMAIN_LEN];
+    let mut i = 0;
+    while i < label.len() {
+        out[i] = label[i];
+        i += 1;
+    }
+    out
+}
+
+/// One of the two SHA-512 segments of the seed chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SegmentKind {
+pub(crate) enum SegmentKind {
     /// The commit segment: `SHA512(COMMIT_OF_SEED_DOMAIN || seed)`.
     Commit,
     /// The key-expansion segment: `SHA512(seed)`.
@@ -42,93 +55,107 @@ pub enum SegmentKind {
 }
 
 impl SegmentKind {
-    /// Word index within the segment's block where the 32-byte payload begins.
+    /// Word index within the segment's block where the seed begins.
     ///
-    /// The payload follows the domain label where there is one, and opens the block
-    /// where there is none.
-    pub const fn payload_word_start(self) -> usize {
+    /// The seed follows the domain label where there is one, and opens the block where
+    /// there is none.
+    pub(crate) const fn payload_word_start(self) -> usize {
         match self {
-            Self::Commit => 4,
+            Self::Commit => DOMAIN_LEN / 8,
             Self::Expand => 0,
         }
     }
 }
 
-/// The fully expanded block layout for a single seed-chain segment.
-///
-/// This captures the concrete word decomposition used by the AIR trace builder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedSegmentLayout {
-    /// Which segment this layout corresponds to.
-    pub kind: SegmentKind,
-    /// The four 64-bit words of the 32-byte payload.
-    pub payload_words: [u64; PAYLOAD_WORD_COUNT],
-    /// All 16 big-endian 64-bit words of the full padded 128-byte block.
-    pub block_words: [u64; FIXED_BLOCK_WORDS],
+/// The message whose SHA-512 digest is the seed commitment: the domain label, then the seed.
+pub(crate) fn commit_message(seed: Seed) -> [u8; DOMAIN_LEN + ED25519_SEED_LEN] {
+    let mut message = [0_u8; DOMAIN_LEN + ED25519_SEED_LEN];
+    message[..DOMAIN_LEN].copy_from_slice(&COMMIT_OF_SEED_DOMAIN);
+    message[DOMAIN_LEN..].copy_from_slice(&seed);
+    message
 }
 
-/// Builds the single padded 128-byte SHA-512 block for a segment payload.
+/// The single padded SHA-512 block that a segment hashes for `seed`.
 ///
-/// This is the exact fixed-layout block consumed by the SHA-512 AIR: the
-/// domain label where the segment has one, the 32 bytes of payload, then
-/// standard single-block SHA-512 padding out to 128 bytes.
-pub fn segment_block(kind: SegmentKind, payload: Seed) -> [u8; 128] {
+/// The message of either segment fits one block with its padding, which is the
+/// structural invariant the AIR relies on.
+pub(crate) fn segment_block(kind: SegmentKind, seed: Seed) -> [u8; BLOCK_LEN] {
     match kind {
-        SegmentKind::Commit => fixed_single_block(&COMMIT_OF_SEED_DOMAIN, &payload),
-        SegmentKind::Expand => key_expansion_block(&payload),
+        SegmentKind::Commit => single_block(&commit_message(seed)),
+        SegmentKind::Expand => single_block(&seed),
     }
 }
 
-/// Builds the full [`FixedSegmentLayout`] for a given segment kind and payload.
-///
-/// Computes the padded 128-byte block, then extracts the 16 block words and
-/// the 4 payload words from it.
-pub fn segment_layout(kind: SegmentKind, payload: Seed) -> FixedSegmentLayout {
-    let block_words = block_words(segment_block(kind, payload));
-    let payload_words = core::array::from_fn(|i| block_words[kind.payload_word_start() + i]);
-    FixedSegmentLayout {
-        kind,
-        payload_words,
-        block_words,
-    }
+/// Pads `message` to one SHA-512 block: the message, a `0x80` byte, zeros, and the bit
+/// length of the message in the last 8 bytes.
+fn single_block(message: &[u8]) -> [u8; BLOCK_LEN] {
+    // The padding takes at least 17 bytes: the marker and a 128-bit length.
+    assert!(
+        message.len() <= BLOCK_LEN - 17,
+        "message does not fit one block"
+    );
+    let mut block = [0_u8; BLOCK_LEN];
+    block[..message.len()].copy_from_slice(message);
+    block[message.len()] = 0x80;
+    block[BLOCK_LEN - 8..].copy_from_slice(&(message.len() as u64 * 8).to_be_bytes());
+    block
 }
 
-/// Encodes a 32-byte `payload` as four 64-bit big-endian words: the words the
-/// AIR treats as the private payload of a block.
-pub fn payload_words(payload: Seed) -> [u64; PAYLOAD_WORD_COUNT] {
-    core::array::from_fn(|i| {
-        let mut bytes = [0_u8; 8];
-        bytes.copy_from_slice(&payload[i * 8..(i + 1) * 8]);
-        u64::from_be_bytes(bytes)
-    })
+/// Parses a SHA-512 block into its 16 big-endian 64-bit words.
+pub(crate) fn block_words(block: [u8; BLOCK_LEN]) -> [u64; BLOCK_WORDS] {
+    let mut words = [0_u64; BLOCK_WORDS];
+    for (word, chunk) in words.iter_mut().zip(block.as_chunks::<8>().0) {
+        *word = u64::from_be_bytes(*chunk);
+    }
+    words
+}
+
+/// The seed as four big-endian 64-bit words: the words the AIR treats as the private
+/// payload of a block.
+pub(crate) fn payload_words(seed: Seed) -> [u64; PAYLOAD_WORDS] {
+    let mut words = [0_u64; PAYLOAD_WORDS];
+    for (word, chunk) in words.iter_mut().zip(seed.as_chunks::<8>().0) {
+        *word = u64::from_be_bytes(*chunk);
+    }
+    words
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ED25519_SEED_LEN, LENGTH_WORD_INDEX};
 
-    fn sample_seed() -> Seed {
-        [7_u8; ED25519_SEED_LEN]
-    }
+    const SEED: Seed = [7_u8; ED25519_SEED_LEN];
 
     #[test]
-    fn segment_layout_payload_words_are_stable() {
-        let seed = sample_seed();
+    fn every_block_holds_the_seed_at_its_payload_words() {
         for kind in [SegmentKind::Commit, SegmentKind::Expand] {
-            assert_eq!(
-                segment_layout(kind, seed).payload_words,
-                payload_words(seed)
-            );
+            let words = block_words(segment_block(kind, SEED));
+            let start = kind.payload_word_start();
+
+            assert_eq!(words[start..start + PAYLOAD_WORDS], payload_words(SEED));
         }
     }
 
     #[test]
     fn every_block_is_padded_after_its_message() {
         for (kind, message_words) in [(SegmentKind::Commit, 8), (SegmentKind::Expand, 4)] {
-            let words = segment_layout(kind, sample_seed()).block_words;
+            let words = block_words(segment_block(kind, SEED));
+
             assert_eq!(words[message_words], 0x8000_0000_0000_0000);
-            assert_eq!(words[LENGTH_WORD_INDEX], 64 * message_words as u64);
+            assert!(
+                words[message_words + 1..BLOCK_WORDS - 1]
+                    .iter()
+                    .all(|w| *w == 0)
+            );
+            assert_eq!(words[BLOCK_WORDS - 1], 64 * message_words as u64);
         }
+    }
+
+    #[test]
+    fn commit_block_opens_with_the_domain_label() {
+        let block = segment_block(SegmentKind::Commit, SEED);
+
+        assert_eq!(block[..DOMAIN_LEN], COMMIT_OF_SEED_DOMAIN);
+        assert!(COMMIT_OF_SEED_DOMAIN.starts_with(b"ed25519-pokos/commit/v2\0"));
     }
 }
