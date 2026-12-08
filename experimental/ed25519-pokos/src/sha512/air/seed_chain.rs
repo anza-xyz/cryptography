@@ -168,7 +168,9 @@ fn payload_words(block: [u8; 128]) -> [u64; PAYLOAD_WORDS] {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Sha512RoundAir;
     use super::*;
+    use crate::private_seed_chain::segment_block;
 
     #[test]
     fn periodic_columns_mark_seed_chain_roles() {
@@ -230,6 +232,60 @@ mod tests {
                     .iter()
                     .all(|v| *v == KoalaBear::ZERO)
             );
+        }
+    }
+
+    /// The main trace and public values of an honest seed chain.
+    fn honest_bundle() -> MessageAirBundle {
+        let seed = [7_u8; 32];
+        let sk_seed = crate::derive_secret_key_material(seed).sk_seed;
+        build_private_seed_chain_air_bundle(&PrivateSeedChainBlocks {
+            commit: segment_block(SegmentKind::Commit, seed),
+            derive: segment_block(SegmentKind::Derive, seed),
+            hash_sk: segment_block(SegmentKind::HashSk, sk_seed),
+        })
+    }
+
+    fn satisfies_constraints(
+        main: &RowMajorMatrix<KoalaBear>,
+        public_values: &[KoalaBear],
+    ) -> bool {
+        let air = Sha512RoundAir::seed_chain();
+        p3_air::check_all_constraints(&air, main, public_values, Some(1))
+            .failures
+            .is_empty()
+    }
+
+    #[test]
+    fn honest_trace_satisfies_constraints() {
+        let bundle = honest_bundle();
+
+        assert!(satisfies_constraints(
+            &bundle.main,
+            &bundle.final_public_values
+        ));
+    }
+
+    /// Changing any single cell of a round row must break a constraint: a column that can
+    /// move freely there is a column the proof says nothing about.
+    ///
+    /// This catches an unconstrained column, not every unsound layout: cells that move
+    /// together can still slip through.
+    #[test]
+    fn every_cell_of_a_round_row_is_constrained() {
+        let bundle = honest_bundle();
+
+        // A payload row, a schedule row and the last round, one in each segment.
+        for (seg, row) in [(0, PAYLOAD_WORD_START + 1), (1, 20), (2, K.len() - 1)] {
+            for col in 0..AIR_WIDTH {
+                let mut main = bundle.main.clone();
+                main.values[(seg * TRACE_ROWS + row) * AIR_WIDTH + col] += KoalaBear::ONE;
+
+                assert!(
+                    !satisfies_constraints(&main, &bundle.final_public_values),
+                    "column {col} is unconstrained on row {row} of segment {seg}"
+                );
+            }
         }
     }
 }
