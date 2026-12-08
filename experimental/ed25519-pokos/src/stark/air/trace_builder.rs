@@ -87,9 +87,9 @@ pub(super) fn write_compression(rows: &mut [Row], trace: &BlockTrace) {
 }
 
 /// Writes `words` into the payload register of `row`.
-pub(super) fn write_payload(row: &mut Row, words: [u64; PAYLOAD_WORDS]) {
-    for (word, value) in words.into_iter().enumerate() {
-        set_limbs(row, payload_col(word, 0), limbs(value));
+pub(super) fn write_payload(row: &mut Row, words: &[u64; PAYLOAD_WORDS]) {
+    for (word, value) in words.iter().enumerate() {
+        set_limbs(row, payload_col(word, 0), limbs(*value));
     }
 }
 

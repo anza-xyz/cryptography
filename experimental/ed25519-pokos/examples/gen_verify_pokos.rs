@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let context: Context = [0_u8; 32];
 
     let proving_start = Instant::now();
-    let proof = gen_pokos(seed, context)?;
+    let proof = gen_pokos(&seed, context)?;
     let proving_time = proving_start.elapsed();
 
     let verification_start = Instant::now();

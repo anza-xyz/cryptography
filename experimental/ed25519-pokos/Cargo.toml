@@ -25,3 +25,4 @@ p3-symmetric = "0.8.0"
 p3-uni-stark = { version = "0.8.0", features = ["parallel"] }
 rand.workspace = true
 sha2.workspace = true
+zeroize.workspace = true

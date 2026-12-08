@@ -747,6 +747,7 @@ dependencies = [
  "rand 0.10.2",
  "sha2 0.11.1",
  "solana-ed25519",
+ "zeroize",
 ]
 
 [[package]]

@@ -33,7 +33,7 @@
 //! let context: Context = [0_u8; 32];
 //!
 //! // Prover side
-//! let proof = gen_pokos(seed, context)?;
+//! let proof = gen_pokos(&seed, context)?;
 //! let bytes = serialize_proof(&proof);
 //!
 //! // Verifier side
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_context() {
-        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let mut proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         proof.statement.context[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
@@ -202,14 +202,14 @@ mod tests {
 
     #[test]
     fn round_trip_proof_verifies() {
-        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
 
         assert_eq!(verify_pokos(&proof), Ok(()));
     }
 
     #[test]
     fn proof_serialization_round_trip() {
-        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         let encoded = serialize_proof(&proof);
         let decoded = deserialize_proof(&encoded).unwrap();
 
@@ -224,14 +224,14 @@ mod tests {
         let expected = VerificationKeyBytes::from(&SigningKey::from(sample_seed()));
 
         assert_eq!(
-            statement_from_seed(sample_seed(), CONTEXT).public_key,
+            statement_from_seed(&sample_seed(), CONTEXT).public_key,
             <[u8; 32]>::from(expected)
         );
     }
 
     #[test]
     fn rejects_wrong_commitment() {
-        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let mut proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         proof.statement.commit_of_seed[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
@@ -239,16 +239,16 @@ mod tests {
 
     #[test]
     fn rejects_wrong_public_key() {
-        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let mut proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         let other_seed = [9_u8; ED25519_SEED_LEN];
-        proof.statement.public_key = statement_from_seed(other_seed, CONTEXT).public_key;
+        proof.statement.public_key = statement_from_seed(&other_seed, CONTEXT).public_key;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
     }
 
     #[test]
     fn rejects_tampered_proof() {
-        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let mut proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         proof.proof[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_serialized_magic() {
-        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         let mut encoded = serialize_proof(&proof);
         encoded[0] ^= 1;
 
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn rejects_trailing_bytes() {
-        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let proof = gen_pokos(&sample_seed(), CONTEXT).unwrap();
         let mut encoded = serialize_proof(&proof);
         encoded.push(0);
 

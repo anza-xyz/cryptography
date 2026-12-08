@@ -17,7 +17,7 @@ use p3_uni_stark::{prove, verify};
 /// Proves the seed chain of `seed`, bound to `context`, under [`ProofSettings::active`].
 ///
 /// Returns the encoded proof.
-pub(crate) fn prove_seed_chain(seed: Seed, context: Context) -> Result<Vec<u8>, ProveError> {
+pub(crate) fn prove_seed_chain(seed: &Seed, context: Context) -> Result<Vec<u8>, ProveError> {
     prove_seed_chain_with_settings(seed, context, ProofSettings::active())
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn prove_seed_chain(seed: Seed, context: Context) -> Result<Vec<u8>, 
 /// If `settings` are below the minimum the verifier accepts: no proof made under them
 /// would verify.
 pub(crate) fn prove_seed_chain_with_settings(
-    seed: Seed,
+    seed: &Seed,
     context: Context,
     settings: ProofSettings,
 ) -> Result<Vec<u8>, ProveError> {
@@ -121,12 +121,12 @@ mod tests {
     const CONTEXT: Context = [3_u8; 32];
 
     fn statement() -> SeedChainStatement {
-        statement_from_seed(SEED, CONTEXT)
+        statement_from_seed(&SEED, CONTEXT)
     }
 
     #[test]
     fn proof_round_trip_verifies() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
 
         assert!(verify_seed_chain(&proof, &statement()));
     }
@@ -135,7 +135,7 @@ mod tests {
     #[ignore = "proving under the default settings needs about 6 GB; run with --ignored"]
     fn default_settings_round_trip() {
         let settings = ProofSettings::default();
-        let proof = prove_seed_chain_with_settings(SEED, CONTEXT, settings).unwrap();
+        let proof = prove_seed_chain_with_settings(&SEED, CONTEXT, settings).unwrap();
 
         assert!(verify_seed_chain_with_settings(
             &proof,
@@ -153,8 +153,8 @@ mod tests {
 
     #[test]
     fn proofs_of_the_same_seed_are_randomized() {
-        let first = prove_seed_chain(SEED, CONTEXT).unwrap();
-        let second = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let first = prove_seed_chain(&SEED, CONTEXT).unwrap();
+        let second = prove_seed_chain(&SEED, CONTEXT).unwrap();
 
         assert_ne!(first, second);
         assert!(verify_seed_chain(&first, &statement()));
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn rejects_tampered_and_malformed_proofs() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
 
         let mut tampered = proof.clone();
         tampered[0] ^= 1;
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn rejects_proof_made_under_other_settings() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
         let mut settings = ProofSettings::active();
         settings.num_queries += 1;
         assert!(!verify_seed_chain_with_settings(
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_context() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
 
         for byte in [0, 31] {
             let mut wrong = statement();
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_commitment() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
         let mut wrong = statement();
         wrong.commit_of_seed[0] ^= 1;
 
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_public_key() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
 
         // Any other y, and the other parity of x.
         for (byte, flip) in [(0, 1), (31, 0x80)] {
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn rejects_digest_shifted_by_field_modulus() {
-        let proof = prove_seed_chain(SEED, CONTEXT).unwrap();
+        let proof = prove_seed_chain(&SEED, CONTEXT).unwrap();
         let modulus = u64::from(KoalaBear::ORDER_U32);
 
         // A word that moves by the field modulus keeps its residue, so only a limb-wise
@@ -250,7 +250,7 @@ mod tests {
     fn statement_public_values_match_the_trace() {
         assert_eq!(
             public_values_from_statement(&statement()),
-            build_seed_chain_trace(SEED).public_values
+            build_seed_chain_trace(&SEED).public_values
         );
     }
 }
