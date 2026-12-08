@@ -70,7 +70,6 @@ use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
 
-use super::sha512::Sha512Circuit;
 use super::sha512::constants::{INITIAL_STATE, K};
 use super::sha512::ops::{ch, maj};
 use columns::*;
@@ -110,12 +109,6 @@ pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] 
 #[derive(Clone, Debug)]
 pub struct SeedChainAir {
     periodic: &'static [Vec<KoalaBear>],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PrivateSeedChainBlocks {
-    pub(crate) commit: [u8; 128],
-    pub(crate) expand: [u8; 128],
 }
 
 impl SeedChainAir {
@@ -348,18 +341,13 @@ where
     }
 }
 
-impl Sha512Circuit {
-    pub(crate) fn build_private_seed_chain_air_bundle(
-        blocks: &PrivateSeedChainBlocks,
-    ) -> MessageAirBundle {
-        seed_chain::build_private_seed_chain_air_bundle(blocks)
-    }
+/// The trace of one seed chain, and the public values it leads to.
+pub(crate) struct SeedChainTrace {
+    pub(crate) trace: RowMajorMatrix<KoalaBear>,
+    pub(crate) public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
 }
 
-pub(crate) struct MessageAirBundle {
-    pub(crate) main: RowMajorMatrix<KoalaBear>,
-    pub(crate) final_public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
-}
+pub(crate) use seed_chain::build_seed_chain_trace;
 
 pub(crate) use columns::{AIR_WIDTH, SEGMENT_ROWS};
 pub(crate) use scalar_mul::SCALAR_MUL_ROWS;

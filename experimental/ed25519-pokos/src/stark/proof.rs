@@ -2,31 +2,17 @@
 
 use super::{
     air::{
-        DIGEST_LIMBS, MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, SeedChainAir,
-        public_key_values, state_public_values,
+        DIGEST_LIMBS, PUBLIC_VALUE_COUNT, SeedChainAir, build_seed_chain_trace, public_key_values,
+        state_public_values,
     },
     config::{Blinding, ProofSettings, meets_minimum_verifier_policy, setup_config},
     encoding::{deserialize_seed_chain_proof, serialize_seed_chain_proof},
-    sha512::{INITIAL_STATE, Sha512Circuit},
+    sha512::INITIAL_STATE,
 };
-use crate::{
-    Context, ProveError, Seed, SeedChainStatement,
-    segments::{SegmentKind, segment_block},
-};
+use crate::{Context, ProveError, Seed, SeedChainStatement};
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_uni_stark::{prove, verify};
-
-/// Builds the trace of the seed chain of `seed`, and the public values it leads to.
-///
-/// This lays out the two padded SHA-512 blocks and the scalar multiplication, but does
-/// not run the prover.
-pub(crate) fn build_seed_chain_trace(seed: Seed) -> MessageAirBundle {
-    Sha512Circuit::build_private_seed_chain_air_bundle(&PrivateSeedChainBlocks {
-        commit: segment_block(SegmentKind::Commit, seed),
-        expand: segment_block(SegmentKind::Expand, seed),
-    })
-}
 
 /// Proves the seed chain of `seed`, bound to `context`, under [`ProofSettings::active`].
 ///
@@ -52,13 +38,13 @@ pub(crate) fn prove_seed_chain_with_settings(
         meets_minimum_verifier_policy(settings),
         "proof settings are below the minimum verifier policy"
     );
-    let trace = build_seed_chain_trace(seed);
+    let chain = build_seed_chain_trace(seed);
     let config = setup_config(settings, Blinding::Fresh, &context);
     let proof = prove(
         &config,
         &SeedChainAir::seed_chain(),
-        trace.main,
-        &trace.final_public_values,
+        chain.trace,
+        &chain.public_values,
     )
     .map_err(|e| ProveError::Prover(e.to_string()))?;
     serialize_seed_chain_proof(&proof).map_err(|e| ProveError::Encoding(e.to_string()))
@@ -264,7 +250,7 @@ mod tests {
     fn statement_public_values_match_the_trace() {
         assert_eq!(
             public_values_from_statement(&statement()),
-            build_seed_chain_trace(SEED).final_public_values
+            build_seed_chain_trace(SEED).public_values
         );
     }
 }
