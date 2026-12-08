@@ -13,7 +13,7 @@
 use crate::sha512::prove_private_seed_chain;
 use crate::{
     COMMIT_OF_SEED_DOMAIN, DERIVE_SK_DOMAIN, DerivedSecretKeyMaterial, DigestBytes,
-    ED25519_SEED_LEN, Seed, SeedChainProofEnvelope, SeedChainStatement, Sha512ProofBundle,
+    ED25519_SEED_LEN, Seed, SeedChainProofBundle, SeedChainProofEnvelope, SeedChainStatement,
     encode_domain_message, sha512,
 };
 use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
@@ -71,7 +71,7 @@ pub fn statement_from_seed(seed: Seed) -> SeedChainStatement {
 pub fn gen_pokos(seed: Seed) -> Result<SeedChainProofEnvelope, String> {
     Ok(SeedChainProofEnvelope {
         statement: statement_from_seed(seed),
-        sha512_proof: Sha512ProofBundle {
+        proof: SeedChainProofBundle {
             sealed_proof: prove_private_seed_chain(seed)?.sealed_proof,
         },
     })

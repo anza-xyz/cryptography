@@ -3,7 +3,7 @@
 //!
 //! This module stitches together the column layout ([`columns`]), constraint logic
 //! ([`constraints`]), and trace-building utilities ([`trace_builder`]) into a single
-//! [`Sha512RoundAir`] that Plonky3 can prove and verify.
+//! [`SeedChainAir`] that Plonky3 can prove and verify.
 //!
 //! ## Trace layout (`AIR_WIDTH` columns)
 //!
@@ -110,12 +110,12 @@ pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] 
 
 /// The Plonky3 AIR for the seed chain.
 ///
-/// `Sha512RoundAir` implements the [`Air`] trait and holds the periodic columns: the 80
+/// `SeedChainAir` implements the [`Air`] trait and holds the periodic columns: the 80
 /// round constants, the fixed block words of each segment, the base-point table and
 /// selector metadata.  All of it is public and fixed by the protocol, so the prover and
 /// the verifier build the same AIR without exchanging anything.
 #[derive(Clone, Debug)]
-pub struct Sha512RoundAir {
+pub struct SeedChainAir {
     periodic: &'static [Vec<KoalaBear>],
 }
 
@@ -126,7 +126,7 @@ pub(crate) struct PrivateSeedChainBlocks {
     pub(crate) expand: [u8; 128],
 }
 
-impl Sha512RoundAir {
+impl SeedChainAir {
     /// The AIR that proves the seed chain.
     ///
     /// The periodic columns are built once per process: the base-point table makes them
@@ -140,7 +140,7 @@ impl Sha512RoundAir {
     }
 }
 
-impl BaseAir<KoalaBear> for Sha512RoundAir {
+impl BaseAir<KoalaBear> for SeedChainAir {
     fn width(&self) -> usize {
         AIR_WIDTH
     }
@@ -158,7 +158,7 @@ impl BaseAir<KoalaBear> for Sha512RoundAir {
     }
 }
 
-impl<AB> Air<AB> for Sha512RoundAir
+impl<AB> Air<AB> for SeedChainAir
 where
     AB: AirBuilder<F = KoalaBear>,
 {

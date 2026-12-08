@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod security;
-mod segment_chain;
+mod seed_chain;
 
-pub(crate) use segment_chain::{
-    Sha512SegmentChainProof, deserialize_segment_chain_proof, serialize_segment_chain_proof,
+pub(crate) use seed_chain::{
+    SeedChainProof, deserialize_seed_chain_proof, serialize_seed_chain_proof,
 };
 
 pub type Val = KoalaBear;
@@ -48,10 +48,10 @@ const MAX_INNER_PROOF_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEFAULT_GRINDING_BITS: usize = 12;
 
 /// Concrete Plonky3 STARK configuration used by this crate.
-pub type Sha512StarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
+pub type SeedChainStarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
 
-/// A serialisable Plonky3 STARK proof under [`Sha512StarkConfig`].
-pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
+/// A serialisable Plonky3 STARK proof under [`SeedChainStarkConfig`].
+pub type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 
 /// FRI and transcript parameters for the STARK prover and verifier.
 ///
@@ -63,7 +63,7 @@ pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
 /// site asks for more than [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an
 /// audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Sha512ProofSettings {
+pub struct ProofSettings {
     /// Log2 of FRI blowup factor.
     pub log_blowup: usize,
     /// Log2 of FRI final polynomial length.
@@ -87,7 +87,7 @@ pub struct Sha512ProofSettings {
     pub rng_seed: u64,
 }
 
-impl Default for Sha512ProofSettings {
+impl Default for ProofSettings {
     fn default() -> Self {
         Self {
             log_blowup: 10,
@@ -103,7 +103,7 @@ impl Default for Sha512ProofSettings {
     }
 }
 
-/// Where a [`Sha512StarkConfig`] draws the randomness that blinds its commitments.
+/// Where a [`SeedChainStarkConfig`] draws the randomness that blinds its commitments.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Blinding {
     /// Fresh operating-system entropy.  The prover must use this for every proof: anyone who
@@ -122,7 +122,7 @@ impl Blinding {
     }
 }
 
-impl Sha512ProofSettings {
+impl ProofSettings {
     /// The settings `gen_pokos` proves with and `verify_pokos` requires.
     ///
     /// Unit tests swap the memory-hungry defaults for a cheap profile so they can run in
@@ -145,13 +145,13 @@ impl Sha512ProofSettings {
     }
 }
 
-/// Constructs a [`Sha512StarkConfig`] from the given `settings`.
+/// Constructs a [`SeedChainStarkConfig`] from the given `settings`.
 ///
 /// Instantiates the hiding FRI/Merkle parameters, the DFT, and the Fiat-Shamir
 /// challenger.  Both prover and verifier must call this with identical
 /// `settings` for the proof to verify; `blinding` only selects where the
 /// zero-knowledge masks come from and does not affect verification.
-pub(crate) fn setup_config(settings: Sha512ProofSettings, blinding: Blinding) -> Sha512StarkConfig {
+pub(crate) fn setup_config(settings: ProofSettings, blinding: Blinding) -> SeedChainStarkConfig {
     let byte_hash = ByteHash {};
     let field_hash = FieldHash::new(byte_hash);
     let compress = MyCompress::new(byte_hash);
@@ -170,10 +170,10 @@ pub(crate) fn setup_config(settings: Sha512ProofSettings, blinding: Blinding) ->
         blinding.rng(1),
     );
     let challenger = Challenger::from_hasher(settings.rng_seed.to_le_bytes().to_vec(), byte_hash);
-    Sha512StarkConfig::new(pcs, challenger)
+    SeedChainStarkConfig::new(pcs, challenger)
 }
 
-fn fri_parameters<M>(settings: Sha512ProofSettings, mmcs: M) -> FriParameters<M> {
+fn fri_parameters<M>(settings: ProofSettings, mmcs: M) -> FriParameters<M> {
     FriParameters {
         log_blowup: settings.log_blowup,
         log_final_poly_len: settings.log_final_poly_len,
@@ -192,7 +192,7 @@ fn fri_parameters<M>(settings: Sha512ProofSettings, mmcs: M) -> FriParameters<M>
 /// The verifier rejects proofs whose settings are weaker than the minimums
 /// defined by the `MIN_VERIFIER_*` constants, regardless of whether the proof
 /// is otherwise structurally valid.
-pub(crate) fn meets_minimum_verifier_policy(settings: Sha512ProofSettings) -> bool {
+pub(crate) fn meets_minimum_verifier_policy(settings: ProofSettings) -> bool {
     settings.log_final_poly_len >= MIN_VERIFIER_LOG_FINAL_POLY_LEN
         && settings.log_blowup >= MIN_VERIFIER_LOG_BLOWUP
         && settings.num_queries >= MIN_VERIFIER_NUM_QUERIES
@@ -205,7 +205,7 @@ pub(crate) fn meets_minimum_verifier_policy(settings: Sha512ProofSettings) -> bo
 /// Returns `Err` if the settings do not meet the minimum verifier policy,
 /// preventing the prover from producing a proof that the verifier would
 /// immediately reject.
-pub(crate) fn validate_settings_for_proving(settings: Sha512ProofSettings) -> Result<(), String> {
+pub(crate) fn validate_settings_for_proving(settings: ProofSettings) -> Result<(), String> {
     if !meets_minimum_verifier_policy(settings) {
         return Err("proof settings do not meet minimum verifier policy".to_string());
     }

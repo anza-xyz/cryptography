@@ -177,7 +177,7 @@ mod tests {
         PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN, PHASE_X_OUT, PHASE_XY, PHASE_Y_IN,
         PHASE_Y_OUT, PRODUCT_SHAPE, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE,
     };
-    use super::super::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE, Sha512RoundAir};
+    use super::super::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE, SeedChainAir};
     use super::*;
     use crate::curve::WINDOW_ENTRIES;
     use crate::private_seed_chain::segment_block;
@@ -260,7 +260,7 @@ mod tests {
         public_values: &[KoalaBear],
         rows: impl IntoIterator<Item = usize>,
     ) -> bool {
-        let air = Sha512RoundAir::seed_chain();
+        let air = SeedChainAir::seed_chain();
         let trace = main.values.as_chunks::<AIR_WIDTH>().0;
         let height = trace.len();
         rows.into_iter().all(|row| {

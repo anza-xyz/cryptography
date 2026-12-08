@@ -71,7 +71,7 @@ src/
   private_seed_chain.rs — public witness/layout types for the SHA-512 segments
   curve.rs             — reference Ed25519 arithmetic and the base-point table
   sha512/              — Plonky3 AIR, trace builder, constraints, proof API
-    air.rs             — Sha512RoundAir (implements the Plonky3 Air trait)
+    air.rs             — SeedChainAir (implements the Plonky3 Air trait)
     air/scalar_mul*.rs — rows, constraints and trace of the scalar multiplication
     circuit.rs         — Sha512Circuit: block compression and trace generation
     private_seed_chain.rs — STARK prover/verifier for the seed chain
@@ -89,7 +89,7 @@ verifier binary need not link any prover code.
 [magic: 8 bytes "EPKOS002"]
 [commit_of_seed: 64 bytes]
 [public_key: 32 bytes]
-[sha512_proof_len: 8 bytes big-endian u64] [sha512_proof: N bytes]
+[proof_len: 8 bytes big-endian u64] [proof: N bytes]
 ```
 
 ## Usage
@@ -139,7 +139,7 @@ kilobyte or so from run to run, because the proof is randomized.
 
 ## Proof size and prover cost
 
-The default `Sha512ProofSettings` reach 100 bits of conjectured security, as
+The default `ProofSettings` reach 100 bits of conjectured security, as
 Plonky3's estimator computes it (a unit test checks this).  Every FRI query
 opens a full row of the 457-column trace, so the proof grows with the query
 count, and a larger blowup buys queries down at the price of prover memory.
@@ -161,7 +161,7 @@ base-point table and the multiplication constraints, and takes about 75 ms.
   a single proof, with `public_key` as a public input.
 - The reference arithmetic that builds the witness and the base-point table is
   not constant time.
-- The proof settings (`Sha512ProofSettings`) are configurable, but the
+- The proof settings (`ProofSettings`) are configurable, but the
   verifier enforces minimum security thresholds and rejects proofs produced
   with weaker parameters.
 - The construction is experimental and unaudited.

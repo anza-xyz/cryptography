@@ -25,8 +25,7 @@ pub(crate) use air::{AIR_WIDTH, SCALAR_MUL_ROWS, SEGMENT_ROWS};
 pub use circuit::Sha512Circuit;
 pub use constants::INITIAL_STATE;
 pub(crate) use proof_api::{
-    Sha512ProofSettings, Sha512SegmentChainProof, deserialize_segment_chain_proof,
-    serialize_segment_chain_proof,
+    ProofSettings, SeedChainProof, deserialize_seed_chain_proof, serialize_seed_chain_proof,
 };
 
 pub(crate) use private_seed_chain::{

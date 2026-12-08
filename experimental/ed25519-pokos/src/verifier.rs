@@ -9,8 +9,8 @@ use crate::sha512::{
     PrivateSeedChainPublic, SealedPrivateSeedChainProof, verify_private_seed_chain_statement,
 };
 use crate::{
-    DeserializeError, PROOF_FORMAT_MAGIC, SeedChainProofEnvelope, SeedChainStatement,
-    Sha512ProofBundle, VerifyError,
+    DeserializeError, PROOF_FORMAT_MAGIC, SeedChainProofBundle, SeedChainProofEnvelope,
+    SeedChainStatement, VerifyError,
 };
 
 /// Verifies a [`SeedChainProofEnvelope`].
@@ -22,7 +22,7 @@ use crate::{
 pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
     let verified = verify_private_seed_chain_statement(
         &SealedPrivateSeedChainProof {
-            sealed_proof: proof.sha512_proof.sealed_proof.clone(),
+            sealed_proof: proof.proof.sealed_proof.clone(),
         },
         PrivateSeedChainPublic {
             commit_of_seed: proof.statement.commit_of_seed,
@@ -43,7 +43,7 @@ pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
 /// [magic: 8]
 /// [commit_of_seed: 64]
 /// [public_key: 32]
-/// [sha512_proof_len: 8] [sha512_proof: N]
+/// [proof_len: 8] [proof: N]
 /// ```
 ///
 /// The serialized form is self-describing: the magic bytes identify the
@@ -54,8 +54,8 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
     bytes.extend_from_slice(PROOF_FORMAT_MAGIC);
     bytes.extend_from_slice(&proof.statement.commit_of_seed);
     bytes.extend_from_slice(&proof.statement.public_key);
-    bytes.extend_from_slice(&(proof.sha512_proof.sealed_proof.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(&proof.sha512_proof.sealed_proof);
+    bytes.extend_from_slice(&(proof.proof.sealed_proof.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&proof.proof.sealed_proof);
     bytes
 }
 
@@ -79,7 +79,7 @@ pub fn deserialize_proof(bytes: &[u8]) -> Result<SeedChainProofEnvelope, Deseria
         commit_of_seed: cursor.read_array()?,
         public_key: cursor.read_array()?,
     };
-    let sha512_proof = Sha512ProofBundle {
+    let proof = SeedChainProofBundle {
         sealed_proof: cursor.read_vec()?,
     };
 
@@ -87,10 +87,7 @@ pub fn deserialize_proof(bytes: &[u8]) -> Result<SeedChainProofEnvelope, Deseria
         return Err(DeserializeError::TrailingBytes);
     }
 
-    Ok(SeedChainProofEnvelope {
-        statement,
-        sha512_proof,
-    })
+    Ok(SeedChainProofEnvelope { statement, proof })
 }
 
 /// Minimal forward-only byte reader used during deserialization.

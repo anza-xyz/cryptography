@@ -1,14 +1,14 @@
 use super::{
-    INITIAL_STATE, Sha512Circuit, Sha512ProofSettings, Sha512SegmentChainProof,
+    INITIAL_STATE, ProofSettings, SeedChainProof, Sha512Circuit,
     air::{
-        DIGEST_LIMBS, MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, Sha512RoundAir,
+        DIGEST_LIMBS, MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, SeedChainAir,
         public_key_values, state_public_values,
     },
-    deserialize_segment_chain_proof,
+    deserialize_seed_chain_proof,
     proof_api::{
         Blinding, meets_minimum_verifier_policy, setup_config, validate_settings_for_proving,
     },
-    serialize_segment_chain_proof,
+    serialize_seed_chain_proof,
 };
 use crate::{
     Seed, derive_secret_key_material,
@@ -55,12 +55,12 @@ pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBun
     }
 }
 
-/// Proves the private seed chain for `seed` using [`Sha512ProofSettings::active`].
+/// Proves the private seed chain for `seed` using [`ProofSettings::active`].
 ///
 /// Returns a [`SealedPrivateSeedChainProof`] on success, or a string error if
 /// the prover fails or the settings fail policy validation.
 pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedChainProof, String> {
-    prove_private_seed_chain_with_settings(seed, Sha512ProofSettings::active())
+    prove_private_seed_chain_with_settings(seed, ProofSettings::active())
 }
 
 /// Proves the private seed chain for `seed` with explicit `settings`.
@@ -73,33 +73,33 @@ pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedCh
 /// proof bytes and the settings.
 pub(crate) fn prove_private_seed_chain_with_settings(
     seed: Seed,
-    settings: Sha512ProofSettings,
+    settings: ProofSettings,
 ) -> Result<SealedPrivateSeedChainProof, String> {
     let bundle = build_private_seed_chain_bundle(seed);
     validate_settings_for_proving(settings)?;
     let config = setup_config(settings, Blinding::Fresh);
     let proof = prove(
         &config,
-        &Sha512RoundAir::seed_chain(),
+        &SeedChainAir::seed_chain(),
         bundle.air_bundle.main,
         &bundle.air_bundle.final_public_values,
     )
     .map_err(|e| e.to_string())?;
-    let sealed_proof = serialize_segment_chain_proof(&Sha512SegmentChainProof { proof, settings })?;
+    let sealed_proof = serialize_seed_chain_proof(&SeedChainProof { proof, settings })?;
     Ok(SealedPrivateSeedChainProof { sealed_proof })
 }
 
-/// Verifies a sealed seed-chain proof against `public` using [`Sha512ProofSettings::active`].
+/// Verifies a sealed seed-chain proof against `public` using [`ProofSettings::active`].
 ///
 /// Returns `true` if and only if:
 /// - the proof deserializes successfully,
-/// - the proof was produced with [`Sha512ProofSettings::active`], and
+/// - the proof was produced with [`ProofSettings::active`], and
 /// - the Plonky3 STARK proof is valid for the given public values.
 pub(crate) fn verify_private_seed_chain_statement(
     bundle: &SealedPrivateSeedChainProof,
     public: PrivateSeedChainPublic,
 ) -> bool {
-    verify_private_seed_chain_statement_with_settings(bundle, public, Sha512ProofSettings::active())
+    verify_private_seed_chain_statement_with_settings(bundle, public, ProofSettings::active())
 }
 
 /// Verifies a sealed seed-chain proof against `public` with explicit `settings`.
@@ -114,12 +114,12 @@ pub(crate) fn verify_private_seed_chain_statement(
 pub(crate) fn verify_private_seed_chain_statement_with_settings(
     bundle: &SealedPrivateSeedChainProof,
     public: PrivateSeedChainPublic,
-    settings: Sha512ProofSettings,
+    settings: ProofSettings,
 ) -> bool {
     if !meets_minimum_verifier_policy(settings) {
         return false;
     }
-    let Ok(proof) = deserialize_segment_chain_proof(&bundle.sealed_proof) else {
+    let Ok(proof) = deserialize_seed_chain_proof(&bundle.sealed_proof) else {
         return false;
     };
     if proof.settings != settings {
@@ -130,7 +130,7 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
 
     verify(
         &config,
-        &Sha512RoundAir::seed_chain(),
+        &SeedChainAir::seed_chain(),
         &proof.proof,
         &public_values_from_statement(public),
     )
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     #[ignore = "proving under the default settings needs about 6 GB; run with --ignored"]
     fn default_settings_round_trip() {
-        let settings = Sha512ProofSettings::default();
+        let settings = ProofSettings::default();
         let public = build_private_seed_chain_bundle(sample_seed()).public;
         let sealed = prove_private_seed_chain_with_settings(sample_seed(), settings).unwrap();
 
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn config_is_zero_knowledge() {
-        let config = setup_config(Sha512ProofSettings::default(), Blinding::Fresh);
+        let config = setup_config(ProofSettings::default(), Blinding::Fresh);
 
         assert_eq!(config.is_zk(), 1);
     }

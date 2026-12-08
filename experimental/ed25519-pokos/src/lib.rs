@@ -146,7 +146,7 @@ pub struct DerivedSecretKeyMaterial {
 /// Plonky3 prover.  The format is internal to this crate; use
 /// [`serialize_proof`] / [`deserialize_proof`] to transport the outer envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sha512ProofBundle {
+pub struct SeedChainProofBundle {
     /// Raw bytes of the serialized Plonky3 STARK proof.
     pub sealed_proof: Vec<u8>,
 }
@@ -161,7 +161,7 @@ pub struct SeedChainProofEnvelope {
     /// The public outputs of the seed-chain derivation.
     pub statement: SeedChainStatement,
     /// The STARK proof of the derivation chain.
-    pub sha512_proof: Sha512ProofBundle,
+    pub proof: SeedChainProofBundle,
 }
 
 /// Errors returned by [`verify_pokos`].
@@ -324,9 +324,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_tampered_sha512_proof() {
+    fn rejects_tampered_proof() {
         let mut proof = gen_pokos(sample_seed()).unwrap();
-        proof.sha512_proof.sealed_proof[0] ^= 1;
+        proof.proof.sealed_proof[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
     }
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_overflowing_sha512_bundle_length() {
+    fn rejects_overflowing_proof_length() {
         let mut encoded = Vec::new();
         encoded.extend_from_slice(PROOF_FORMAT_MAGIC);
         encoded.extend_from_slice(&[0_u8; SHA512_DIGEST_LEN]);
