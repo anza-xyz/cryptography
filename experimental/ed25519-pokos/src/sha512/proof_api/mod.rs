@@ -12,6 +12,8 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod security;
 mod segment_chain;
 
 pub(crate) use segment_chain::{
@@ -51,7 +53,9 @@ pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
 ///
 /// Both prover and verifier must use identical settings.
 ///
-/// Defaults are a stronger production-oriented profile for this crate, not an audited policy.
+/// The defaults give the smallest proof found that reaches 100 bits of conjectured security
+/// under Plonky3's estimator, trading prover memory for size: a `2^10` blowup needs about
+/// 11 GB at peak and cuts the queries to 8.  They are not an audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sha512ProofSettings {
     /// Log2 of FRI blowup factor.
@@ -80,13 +84,13 @@ pub struct Sha512ProofSettings {
 impl Default for Sha512ProofSettings {
     fn default() -> Self {
         Self {
-            log_blowup: 3,
-            log_final_poly_len: 5,
-            max_log_arity: 1,
-            num_queries: 28,
+            log_blowup: 10,
+            log_final_poly_len: 6,
+            max_log_arity: 4,
+            num_queries: 8,
             commit_proof_of_work_bits: 16,
-            query_proof_of_work_bits: 16,
-            batch_proof_of_work_bits: 0,
+            query_proof_of_work_bits: 24,
+            batch_proof_of_work_bits: 12,
             merkle_cap_height: 0,
             rng_seed: 1,
         }
@@ -117,8 +121,8 @@ impl Blinding {
 impl Sha512ProofSettings {
     /// The settings `gen_pokos` proves with and `verify_pokos` requires.
     ///
-    /// Unit tests swap the defaults for a cheap profile so they can run in parallel; one test
-    /// still proves and verifies under the real defaults.
+    /// Unit tests swap the memory-hungry defaults for a cheap profile so they can run in
+    /// parallel; one test still proves and verifies under the real defaults.
     pub(crate) fn active() -> Self {
         #[cfg(not(test))]
         return Self::default();

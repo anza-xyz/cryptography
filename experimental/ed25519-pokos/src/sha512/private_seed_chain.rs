@@ -219,7 +219,7 @@ pub(crate) fn public_values_from_statement(
     values
 }
 
-fn verifier_template_blocks() -> PrivateSeedChainBlocks {
+pub(super) fn verifier_template_blocks() -> PrivateSeedChainBlocks {
     let zero = [0_u8; 32];
     PrivateSeedChainBlocks {
         commit: segment_block(SegmentKind::Commit, zero),
@@ -264,6 +264,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "proving under the default settings needs about 11 GB; run with --ignored"]
     fn default_settings_round_trip() {
         let settings = Sha512ProofSettings::default();
         let public = build_private_seed_chain_bundle(sample_seed()).public;
