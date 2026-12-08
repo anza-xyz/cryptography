@@ -12,19 +12,18 @@ The public statement is `(commit_of_seed, public_key)`.  The prover holds the
 secret `seed` and proves the following derivation chain in zero knowledge:
 
 ```
-commit_of_seed = SHA512("ed25519-pokos/commit/v1"    || seed)
-prf_output     = SHA512("ed25519-pokos/derive-sk/v1" || seed)
-sk_seed        = prf_output[0..32]
-scalar         = clamp(SHA512(sk_seed)[0..32])
+commit_of_seed = SHA512("ed25519-pokos/commit/v2" || seed)
+scalar         = clamp(SHA512(seed)[0..32])
 public_key     = scalar · B
 ```
 
-Each domain label is zero-padded to 32 bytes, then concatenated with the
-32-byte payload to form a single 64-byte message hashed in one SHA-512 block.
-The last two lines are Ed25519 key generation as RFC 8032 defines it, with
-`sk_seed` as the secret key, so `public_key` is an ordinary Ed25519 public key.
+The domain label is zero-padded to 32 bytes, then concatenated with the
+32-byte seed to form a single 64-byte message hashed in one SHA-512 block.
+The last two lines are Ed25519 key generation as RFC 8032 defines it, so `seed`
+is the 32-byte secret key of an ordinary Ed25519 key pair, and the proof works
+for an account that already exists.
 
-A single Plonky3 STARK proves the whole chain: three SHA-512 compressions, then
+A single Plonky3 STARK proves the whole chain: two SHA-512 compressions, then
 the scalar multiplication on the Ed25519 curve.  The statement is end to end:
 the proof itself binds the seed commitment to the public key, and nothing else
 authenticates it.  A verifier supplies the `public_key` it cares about as a
@@ -124,13 +123,13 @@ cargo run --release -p ed25519-pokos --example gen_verify_pokos
 Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
 
 ```
-commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
-public_key: [84, 96, f3, 7b, 16, de, 2c, 7c, d0, e4, 85, a5, c4, 51, 9a, 15, 79, 4a, 05, b4, 0d, 34, c5, f1, ab, 1e, 7c, 2c, 96, 2a, 66, 11]
-proving_time_ms: 1831
-verification_time_ms: 74
+commit_of_seed: [96, 63, be, 62, 3a, e4, f6, a4, 8f, 0a, 3a, 35, 78, 1c, f7, 65, b0, 4e, 70, 7b, 20, b1, 39, 29, e7, ad, d0, a5, c4, c4, ed, 8f, d8, b2, bc, 03, be, 77, d2, 30, b5, 11, 0f, 48, 08, 5c, e2, a6, e9, dc, ba, 0b, d7, b0, 72, f6, 4b, 8a, d0, 9c, 8b, a5, af, ac]
+public_key: [ea, 4a, 6c, 63, e2, 9c, 52, 0a, be, f5, 50, 7b, 13, 2e, c5, f9, 95, 47, 76, ae, be, be, 7b, 92, 42, 1e, ea, 69, 14, 46, d2, 2c]
+proving_time_ms: 1817
+verification_time_ms: 71
 air_trace_rows: 1024
 air_trace_cols: 457
-proof_bytes: 66293
+proof_bytes: 65333
 verification: ok
 ```
 
@@ -157,7 +156,7 @@ base-point table and the multiplication constraints, and takes about 75 ms.
 
 ## Current implementation status
 
-- The STARK proves the three SHA-512 relations and the scalar multiplication in
+- The STARK proves the two SHA-512 relations and the scalar multiplication in
   a single proof, with `public_key` as a public input.
 - The reference arithmetic that builds the witness and the base-point table is
   not constant time.

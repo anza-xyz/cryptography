@@ -17,13 +17,13 @@
 //! ├─ Carry bits ────────────────────────────────────────────────────────────────────────┤
 //! │  4 limbs × (3 bits for a, 3 bits for e, 2 bits for the schedule) = 32 columns       │
 //! ├─ Private payload ───────────────────────────────────────────────────────────────────┤
-//! │  4 words × 4 limbs = 16 columns: the seed, then sk_seed, then the scalar            │
+//! │  4 words × 4 limbs = 16 columns: the seed, then the scalar                          │
 //! ├─ Scalar multiplication ─────────────────────────────────────────────────────────────┤
 //! │  5 columns that only the scalar-multiplication rows use                             │
 //! └─────────────────────────────────────────────────────────────────────────────────────┘
 //! ```
 //!
-//! The rows after the three SHA-512 segments prove the scalar multiplication.  They give
+//! The rows after the two SHA-512 segments prove the scalar multiplication.  They give
 //! these columns other roles, described in the `scalar_mul` module.
 //!
 //! A row holds the working state `a..h` before its round.  `b` and `f` are the previous
@@ -166,11 +166,10 @@ pub(super) const PAYLOAD_WORDS: usize = 4;
 
 /// First column of the private payload register; see [`payload_col`].
 ///
-/// The register holds the seed through the commit and derive segments, where the four
-/// payload rows read their `W` from it.  After the derive segment it is reloaded with
-/// `sk_seed`, which the key-expansion segment reads the same way.  After that segment it is
-/// reloaded with the first half of its digest, the scalar, which the scalar multiplication
-/// consumes limb by limb.
+/// The register holds the seed through both segments, where the four payload rows read
+/// their `W` from it.  After the key-expansion segment it is reloaded with the first half
+/// of that segment's digest, the scalar, which the scalar multiplication consumes limb by
+/// limb.
 pub(super) const PAYLOAD_BASE: usize = CARRY_SCHED_BIT_BASE + LIMBS_PER_WORD * SCHED_CARRY_BITS;
 
 /// First of the columns that only the scalar multiplication uses.
@@ -215,13 +214,10 @@ pub(super) const PERIODIC_PAYLOAD_WORD0_SELECTOR: usize = PERIODIC_SCHEDULE_SELE
 pub(super) const PERIODIC_COMMIT_FINAL_SELECTOR: usize =
     PERIODIC_PAYLOAD_WORD0_SELECTOR + PAYLOAD_WORDS;
 
-/// 1 on row 80 of the derive segment, 0 elsewhere.
-pub(super) const PERIODIC_DERIVE_FINAL_SELECTOR: usize = PERIODIC_COMMIT_FINAL_SELECTOR + 1;
-
 /// 1 on row 80 of the key-expansion segment, 0 elsewhere.
-pub(super) const PERIODIC_EXPAND_FINAL_SELECTOR: usize = PERIODIC_DERIVE_FINAL_SELECTOR + 1;
+pub(super) const PERIODIC_EXPAND_FINAL_SELECTOR: usize = PERIODIC_COMMIT_FINAL_SELECTOR + 1;
 
-/// 1 on every row of the three SHA-512 segments, 0 elsewhere.
+/// 1 on every row of the two SHA-512 segments, 0 elsewhere.
 pub(super) const PERIODIC_SHA_ROW_SELECTOR: usize = PERIODIC_EXPAND_FINAL_SELECTOR + 1;
 
 /// Number of periodic columns the SHA-512 rows use.  Those of the scalar multiplication
@@ -245,8 +241,8 @@ pub(super) fn payload_col(word: usize, limb: usize) -> usize {
     PAYLOAD_BASE + word * LIMBS_PER_WORD + limb
 }
 
-/// Returns the column of the carry bit that the final row of the derive and key-expansion
-/// segments uses for `limb` of the feed-forward addition into payload word `word`.
+/// Returns the column of the carry bit that the final row of the key-expansion segment
+/// uses for `limb` of the feed-forward addition into payload word `word`.
 ///
 /// That row runs no round, so its round carry bits are free; the feed-forward carries are
 /// single bits and take the first [`PAYLOAD_WORDS`] × [`LIMBS_PER_WORD`] of them.

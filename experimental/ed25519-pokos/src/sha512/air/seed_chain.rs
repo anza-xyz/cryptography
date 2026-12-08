@@ -6,12 +6,12 @@ use super::scalar_mul::{self, FIRST_ROW, PERIODIC_WIDTH, SCALAR_MUL_ROWS};
 use super::scalar_mul_trace::write_scalar_mul;
 use super::{
     AIR_WIDTH, DIGEST_LIMBS, INITIAL_STATE, K, MessageAirBundle, PAYLOAD_WORDS,
-    PERIODIC_BLOCK_START_SELECTOR, PERIODIC_COMMIT_FINAL_SELECTOR, PERIODIC_DERIVE_FINAL_SELECTOR,
-    PERIODIC_EXPAND_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR, PERIODIC_K_BASE,
-    PERIODIC_PAYLOAD_WORD0_SELECTOR, PERIODIC_ROUND_SELECTOR, PERIODIC_SCHEDULE_SELECTOR,
-    PERIODIC_SHA_ROW_SELECTOR, PERIODIC_W_BASE, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, ROUNDS,
-    SEGMENT_ROWS, Sha512Circuit, state_public_values, word_limbs, write_compression,
-    write_feed_forward_carries, write_payload,
+    PERIODIC_BLOCK_START_SELECTOR, PERIODIC_COMMIT_FINAL_SELECTOR, PERIODIC_EXPAND_FINAL_SELECTOR,
+    PERIODIC_FIXED_INIT_W_SELECTOR, PERIODIC_K_BASE, PERIODIC_PAYLOAD_WORD0_SELECTOR,
+    PERIODIC_ROUND_SELECTOR, PERIODIC_SCHEDULE_SELECTOR, PERIODIC_SHA_ROW_SELECTOR,
+    PERIODIC_W_BASE, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, ROUNDS, SEGMENT_ROWS,
+    Sha512Circuit, state_public_values, word_limbs, write_compression, write_feed_forward_carries,
+    write_payload,
 };
 use crate::FIXED_BLOCK_WORDS;
 use crate::private_seed_chain::{
@@ -22,11 +22,7 @@ use crate::private_seed_chain::{
 const FINAL_ROW: usize = ROUNDS;
 
 /// The segments in trace order.
-const SEGMENTS: [SegmentKind; ACTIVE_SEGMENT_COUNT] = [
-    SegmentKind::Commit,
-    SegmentKind::Derive,
-    SegmentKind::Expand,
-];
+const SEGMENTS: [SegmentKind; ACTIVE_SEGMENT_COUNT] = [SegmentKind::Commit, SegmentKind::Expand];
 
 /// Builds the periodic columns of the seed-chain AIR.
 ///
@@ -85,10 +81,6 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
                 KoalaBear::from_bool(is_final && kind == SegmentKind::Commit),
             );
             set(
-                PERIODIC_DERIVE_FINAL_SELECTOR,
-                KoalaBear::from_bool(is_final && kind == SegmentKind::Derive),
-            );
-            set(
                 PERIODIC_EXPAND_FINAL_SELECTOR,
                 KoalaBear::from_bool(is_final && kind == SegmentKind::Expand),
             );
@@ -104,13 +96,12 @@ pub(super) fn build_private_seed_chain_air_bundle(
 ) -> MessageAirBundle {
     let segments = [
         (SegmentKind::Commit, blocks.commit),
-        (SegmentKind::Derive, blocks.derive),
         (SegmentKind::Expand, blocks.expand),
     ];
     debug_assert_eq!(
         block_payload_words(SegmentKind::Commit, &blocks.commit),
-        block_payload_words(SegmentKind::Derive, &blocks.derive),
-        "commit and derive blocks must carry the same seed payload"
+        block_payload_words(SegmentKind::Expand, &blocks.expand),
+        "both blocks must carry the same seed"
     );
 
     let mut main_values = vec![KoalaBear::ZERO; ACTIVE_AIR_TRACE_ROWS * AIR_WIDTH];
@@ -118,9 +109,9 @@ pub(super) fn build_private_seed_chain_air_bundle(
     let mut final_public_values = [KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
     let (commit_public, public_key) = final_public_values.split_at_mut(DIGEST_LIMBS);
 
-    // The payload register holds each segment's payload until that segment's final row.
-    // The derive and key-expansion segments reload it with the first half of their
-    // digest, so the rows after the last segment hold the scalar.
+    // The payload register holds the seed through both segments.  The key-expansion
+    // segment reloads it with the first half of its digest, so the rows after it hold
+    // the scalar.
     let mut payload = block_payload_words(SegmentKind::Commit, &blocks.commit);
     for (seg, (kind, block)) in segments.into_iter().enumerate() {
         let trace = Sha512Circuit::compress_block(&INITIAL_STATE, &block);
@@ -133,7 +124,7 @@ pub(super) fn build_private_seed_chain_air_bundle(
 
         match kind {
             SegmentKind::Commit => commit_public.copy_from_slice(&state_public_values(final_state)),
-            SegmentKind::Derive | SegmentKind::Expand => {
+            SegmentKind::Expand => {
                 write_feed_forward_carries(&mut segment_rows[FINAL_ROW], final_state);
                 payload = core::array::from_fn(|i| INITIAL_STATE[i].wrapping_add(final_state[i]));
             }
@@ -193,11 +184,7 @@ mod tests {
             KoalaBear::ONE
         );
         assert_eq!(
-            at(PERIODIC_DERIVE_FINAL_SELECTOR, 1, FINAL_ROW),
-            KoalaBear::ONE
-        );
-        assert_eq!(
-            at(PERIODIC_EXPAND_FINAL_SELECTOR, 2, FINAL_ROW),
+            at(PERIODIC_EXPAND_FINAL_SELECTOR, 1, FINAL_ROW),
             KoalaBear::ONE
         );
         assert_eq!(
@@ -246,11 +233,9 @@ mod tests {
     /// The main trace and public values of an honest seed chain.
     fn honest_bundle() -> MessageAirBundle {
         let seed = [7_u8; 32];
-        let sk_seed = crate::derive_secret_key_material(seed).sk_seed;
         build_private_seed_chain_air_bundle(&PrivateSeedChainBlocks {
             commit: segment_block(SegmentKind::Commit, seed),
-            derive: segment_block(SegmentKind::Derive, seed),
-            expand: segment_block(SegmentKind::Expand, sk_seed),
+            expand: segment_block(SegmentKind::Expand, seed),
         })
     }
 
@@ -324,8 +309,8 @@ mod tests {
     fn every_cell_of_a_round_row_is_constrained() {
         let bundle = honest_bundle();
 
-        // A payload row, a schedule row and the last round, one in each segment.
-        for (seg, row) in [(0, 5), (1, 20), (2, K.len() - 1)] {
+        // A payload row of each segment, a schedule row and the last round.
+        for (seg, row) in [(0, 5), (1, 2), (0, 20), (1, K.len() - 1)] {
             assert_eq!(
                 free_columns(&bundle, seg * SEGMENT_ROWS + row),
                 (SCALAR_MUL_EXTRA_BASE..AIR_WIDTH).collect::<Vec<_>>(),
@@ -431,13 +416,12 @@ mod tests {
     }
 
     #[test]
-    fn payload_register_holds_the_seed_then_sk_seed_then_the_scalar() {
+    fn payload_register_holds_the_seed_then_the_scalar() {
         use sha2::{Digest, Sha512};
 
         let bundle = honest_bundle();
         let rows = bundle.main.values.as_chunks::<AIR_WIDTH>().0;
-        let sk_seed = crate::derive_secret_key_material([7; 32]).sk_seed;
-        let scalar: [u8; 32] = Sha512::digest(sk_seed)[..32].try_into().unwrap();
+        let scalar: [u8; 32] = Sha512::digest([7_u8; 32])[..32].try_into().unwrap();
         let payload_row = |payload: [u8; 32]| {
             let mut row = [KoalaBear::ZERO; AIR_WIDTH];
             write_payload(&mut row, crate::private_seed_chain::payload_words(payload));
@@ -446,9 +430,7 @@ mod tests {
 
         for (row, payload) in [
             (0, [7; 32]),
-            (2 * SEGMENT_ROWS - 1, [7; 32]),
-            (2 * SEGMENT_ROWS, sk_seed),
-            (FIRST_ROW - 1, sk_seed),
+            (FIRST_ROW - 1, [7; 32]),
             (FIRST_ROW, scalar),
             (ACTIVE_AIR_TRACE_ROWS - 1, scalar),
         ] {
@@ -462,7 +444,7 @@ mod tests {
     #[test]
     fn public_key_values_match_the_ed25519_public_key() {
         let bundle = honest_bundle();
-        let public_key = crate::derive_secret_key_material([7; 32]).public_key;
+        let public_key = crate::public_key([7; 32]);
 
         assert_eq!(
             bundle.final_public_values[DIGEST_LIMBS..],

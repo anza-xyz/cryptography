@@ -1,4 +1,4 @@
-//! Plonky3 AIR definition for the seed chain: three SHA-512 compressions, then the
+//! Plonky3 AIR definition for the seed chain: two SHA-512 compressions, then the
 //! scalar multiplication that turns the last digest into the public key.
 //!
 //! This module stitches together the column layout ([`columns`]), constraint logic
@@ -14,7 +14,7 @@
 //! | 0 – 79           | One SHA-512 compression round per row |
 //! | 80               | Post-round-80 working state (before feed-forward) |
 //!
-//! The three segments follow one another without gaps.  The scalar multiplication comes
+//! The two segments follow one another without gaps.  The scalar multiplication comes
 //! next; the `scalar_mul` module describes its rows.  The rest of the power-of-two trace
 //! is padding, where no selector is set and nothing is computed.
 //!
@@ -122,7 +122,6 @@ pub struct SeedChainAir {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateSeedChainBlocks {
     pub(crate) commit: [u8; 128],
-    pub(crate) derive: [u8; 128],
     pub(crate) expand: [u8; 128],
 }
 
@@ -326,12 +325,12 @@ where
         }
 
         // The payload register keeps its value from row to row, except after the final
-        // row of the derive and key-expansion segments, where it is reloaded with the first
+        // row of the key-expansion segment, where it is reloaded with the scalar: the first
         // four words of that segment's digest, i.e. its final state plus the initial state
-        // modulo 2⁶⁴: sk_seed, then the scalar.  The register is 16-bit limbs wherever it
-        // matters: the key-expansion segment's payload rows equate it with limbs packed
-        // from bits, and the scalar multiplication assembles each limb from four windows.
-        let reload = sel(PERIODIC_DERIVE_FINAL_SELECTOR) + sel(PERIODIC_EXPAND_FINAL_SELECTOR);
+        // modulo 2⁶⁴.  The register is 16-bit limbs wherever it matters: the payload rows
+        // equate the seed with limbs packed from bits, and the scalar multiplication
+        // assembles each limb of the scalar from four windows.
+        let reload = sel(PERIODIC_EXPAND_FINAL_SELECTOR);
         for word in 0..PAYLOAD_WORDS {
             let mut carry_in = AB::Expr::ZERO;
             for (limb, initial) in word_limbs(INITIAL_STATE[word]).into_iter().enumerate() {

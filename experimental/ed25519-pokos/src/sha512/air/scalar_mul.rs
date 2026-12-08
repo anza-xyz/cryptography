@@ -1,6 +1,6 @@
 //! Layout and arithmetic of the rows that prove `pk = scalar · B`.
 //!
-//! The scalar multiplication follows the three SHA-512 segments and reuses their columns.
+//! The scalar multiplication follows the two SHA-512 segments and reuses their columns.
 //! It is a fixed-base window method: the scalar is read four bits at a time, and each of
 //! the [`WINDOW_COUNT`] steps adds one point of a public table to an affine accumulator
 //! `(x, y)`, with the complete twisted Edwards addition law.  Writing `(X, Y)` for the

@@ -11,8 +11,8 @@ use super::{
     serialize_seed_chain_proof,
 };
 use crate::{
-    Seed, derive_secret_key_material,
-    private_seed_chain::{PrivateSeedChainWitness, SegmentKind, segment_block},
+    Seed,
+    private_seed_chain::{SegmentKind, segment_block},
 };
 use p3_field::PrimeCharacteristicRing;
 use p3_uni_stark::{prove, verify};
@@ -37,19 +37,21 @@ pub(crate) struct SealedPrivateSeedChainProof {
 
 /// Constructs the [`PrivateSeedChainBundle`] (AIR traces + public values) for `seed`.
 ///
-/// This builds the witness, the three padded SHA-512 blocks, and the full
+/// This builds the two padded SHA-512 blocks and the full
 /// Plonky3 trace matrix, scalar multiplication included, but does **not** run the prover.
 /// Call [`prove_private_seed_chain`] to also produce the STARK proof.
 pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBundle {
-    let witness = witness_from_seed(seed);
-    let blocks = blocks_from_witness(witness);
+    let blocks = PrivateSeedChainBlocks {
+        commit: segment_block(SegmentKind::Commit, seed),
+        expand: segment_block(SegmentKind::Expand, seed),
+    };
     let air_bundle = Sha512Circuit::build_private_seed_chain_air_bundle(&blocks);
 
     PrivateSeedChainBundle {
         #[cfg(test)]
         public: PrivateSeedChainPublic {
             commit_of_seed: crate::commit_of_seed(seed),
-            public_key: derive_secret_key_material(seed).public_key,
+            public_key: crate::public_key(seed),
         },
         air_bundle,
     }
@@ -137,13 +139,6 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
     .is_ok()
 }
 
-fn witness_from_seed(seed: Seed) -> PrivateSeedChainWitness {
-    PrivateSeedChainWitness {
-        seed,
-        sk_seed: derive_secret_key_material(seed).sk_seed,
-    }
-}
-
 pub(crate) fn public_values_from_statement(
     public: PrivateSeedChainPublic,
 ) -> [p3_koala_bear::KoalaBear; PUBLIC_VALUE_COUNT] {
@@ -160,14 +155,6 @@ pub(crate) fn public_values_from_statement(
     commit_values.copy_from_slice(&state_public_values(state));
     key_values.copy_from_slice(&public_key_values(&public.public_key));
     values
-}
-
-fn blocks_from_witness(witness: PrivateSeedChainWitness) -> PrivateSeedChainBlocks {
-    PrivateSeedChainBlocks {
-        commit: segment_block(SegmentKind::Commit, witness.seed),
-        derive: segment_block(SegmentKind::Derive, witness.seed),
-        expand: segment_block(SegmentKind::Expand, witness.sk_seed),
-    }
 }
 
 #[cfg(test)]

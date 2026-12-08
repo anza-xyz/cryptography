@@ -2,10 +2,9 @@
 //!
 //! The active proof path is the dedicated private seed-chain construction used to prove:
 //! - `commit_of_seed = SHA512(domain_commit || seed)`
-//! - `sk_seed        = SHA512(domain_derive || seed)[0..32]`
-//! - `public_key     = clamp(SHA512(sk_seed)[0..32]) · B`
+//! - `public_key     = clamp(SHA512(seed)[0..32]) · B`
 //!
-//! Witness types ([`PrivateSeedChainPublic`], `PrivateSeedChainWitness`) and block
+//! The public statement type ([`PrivateSeedChainPublic`]) and block
 //! helpers (`segment_block`) are defined in the outer `crate::private_seed_chain`
 //! module and imported here, so each type has exactly one definition.
 //!

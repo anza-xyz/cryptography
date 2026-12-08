@@ -9,17 +9,15 @@
 //! secret `seed` and proves the following chain in zero knowledge:
 //!
 //! ```text
-//! commit_of_seed  = SHA512(domain_commit  || seed)
-//! prf_output      = SHA512(domain_derive  || seed)
-//! sk_seed         = prf_output[0..32]
-//! scalar          = clamp(SHA512(sk_seed)[0..32])
+//! commit_of_seed  = SHA512(domain_commit || seed)
+//! scalar          = clamp(SHA512(seed)[0..32])
 //! public_key      = scalar · B
 //! ```
 //!
-//! The last two lines are Ed25519 key generation as RFC 8032 defines it, with `sk_seed`
-//! as the secret key.  A single Plonky3 STARK proves the whole chain: three SHA-512
-//! compressions, then a fixed-base scalar multiplication on the Ed25519 curve.  Nothing
-//! but the proof authenticates the statement.
+//! The last two lines are Ed25519 key generation as RFC 8032 defines it, so `seed` is the
+//! 32-byte secret key of an ordinary Ed25519 key pair.  A single Plonky3 STARK proves the
+//! whole chain: two SHA-512 compressions, then a fixed-base scalar multiplication on the
+//! Ed25519 curve.  Nothing but the proof authenticates the statement.
 //!
 //! # Quick start
 //!
@@ -55,7 +53,7 @@ pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
 
 /// Byte length of a domain-separation prefix within a fixed seed-chain block.
 ///
-/// The commit and derive blocks of the seed chain are structured as
+/// The commit block of the seed chain is structured as
 /// `domain[0..32] || payload[0..32] || SHA-512 padding`.
 /// This constant names the domain portion's length.
 pub const DOMAIN_LEN: usize = 32;
@@ -80,10 +78,7 @@ pub const LENGTH_WORD_INDEX: usize = 15;
 // ─── Domain-separation labels ─────────────────────────────────────────────────
 
 /// Domain prefix used when hashing the seed to produce `commit_of_seed`.
-const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain32(b"ed25519-pokos/commit/v1");
-
-/// Domain prefix used in the PRF step that derives `sk_seed` from the seed.
-const DERIVE_SK_DOMAIN: [u8; DOMAIN_LEN] = domain32(b"ed25519-pokos/derive-sk/v1");
+const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain32(b"ed25519-pokos/commit/v2");
 
 /// Magic bytes at the start of a serialized [`SeedChainProofEnvelope`].
 ///
@@ -120,23 +115,7 @@ pub type PublicKeyBytes = [u8; ED25519_PUBLIC_KEY_LEN];
 pub struct SeedChainStatement {
     /// `SHA512(COMMIT_OF_SEED_DOMAIN || seed)` — public commitment to the seed.
     pub commit_of_seed: CommitOfSeedDigest,
-    /// The Ed25519 public key of the secret key derived from the seed.
-    pub public_key: PublicKeyBytes,
-}
-
-/// All secret material derived from a seed during proof generation.
-///
-/// This struct is produced by [`derive_secret_key_material`] and is the
-/// prover's private witness.  Its fields are not zeroized; callers are
-/// responsible for handling them with appropriate care.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DerivedSecretKeyMaterial {
-    /// Full output of `SHA512(DERIVE_SK_DOMAIN || seed)`.  The first 32 bytes
-    /// become `sk_seed`; the remaining 32 bytes are currently unused.
-    pub prf_output: DigestBytes,
-    /// First 32 bytes of `prf_output`, used as the Ed25519 secret key.
-    pub sk_seed: Seed,
-    /// Ed25519 public key of `sk_seed`.
+    /// The Ed25519 public key whose secret key is the seed.
     pub public_key: PublicKeyBytes,
 }
 
@@ -182,7 +161,7 @@ pub enum DeserializeError {
     TrailingBytes,
 }
 
-pub use prover::{commit_of_seed, derive_secret_key_material, gen_pokos, statement_from_seed};
+pub use prover::{commit_of_seed, gen_pokos, public_key, statement_from_seed};
 pub use verifier::{deserialize_proof, serialize_proof, verify_pokos};
 
 // ─── Crate-internal helpers ───────────────────────────────────────────────────
@@ -254,15 +233,15 @@ pub(crate) fn encode_domain_message(domain: &[u8; DOMAIN_LEN], payload: &[u8]) -
     message
 }
 
-/// Builds the single padded 128-byte SHA-512 block of Ed25519 key expansion, `SHA512(sk_seed)`.
+/// Builds the single padded 128-byte SHA-512 block of Ed25519 key expansion, `SHA512(seed)`.
 ///
 /// The block layout is:
 /// ```text
-/// [sk_seed: 32 bytes] [0x80] [zeros] [bit_length: 8 bytes]
+/// [seed: 32 bytes] [0x80] [zeros] [bit_length: 8 bytes]
 /// ```
-pub(crate) fn key_expansion_block(sk_seed: &Seed) -> [u8; 128] {
+pub(crate) fn key_expansion_block(seed: &Seed) -> [u8; 128] {
     let mut block = [0_u8; 128];
-    block[..ED25519_SEED_LEN].copy_from_slice(sk_seed);
+    block[..ED25519_SEED_LEN].copy_from_slice(seed);
     block[ED25519_SEED_LEN] = 0x80;
     block[120..128].copy_from_slice(&((ED25519_SEED_LEN as u64) * 8).to_be_bytes());
     block
@@ -297,8 +276,7 @@ mod tests {
     fn statement_holds_the_ed25519_public_key() {
         use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
 
-        let derived = derive_secret_key_material(sample_seed());
-        let expected = VerificationKeyBytes::from(&SigningKey::from(derived.sk_seed));
+        let expected = VerificationKeyBytes::from(&SigningKey::from(sample_seed()));
 
         assert_eq!(
             statement_from_seed(sample_seed()).public_key,
@@ -390,9 +368,8 @@ mod tests {
     }
 
     #[test]
-    fn key_expansion_block_is_the_padded_secret_key() {
-        let sk_seed = sample_seed();
-        let words = block_words(key_expansion_block(&sk_seed));
+    fn key_expansion_block_is_the_padded_seed() {
+        let words = block_words(key_expansion_block(&sample_seed()));
 
         assert_eq!(words[0], u64::from_be_bytes([7; 8]));
         assert_eq!(words[PAYLOAD_WORD_COUNT], 0x8000_0000_0000_0000);
