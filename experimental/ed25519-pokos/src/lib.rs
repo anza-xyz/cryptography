@@ -61,8 +61,8 @@ pub const CONTEXT_LEN: usize = 32;
 
 /// Magic bytes at the start of a serialized [`SeedChainProofEnvelope`].
 ///
-/// "EPKOS003" — Ed25519 POKOS format version 3.
-const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS003";
+/// "EPKOS001" — Ed25519 POKOS format version 1.
+const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS001";
 
 mod curve;
 mod prover;

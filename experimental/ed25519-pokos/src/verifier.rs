@@ -57,7 +57,7 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
 /// # Errors
 ///
 /// - [`DeserializeError::InvalidMagic`] if the leading bytes are not
-///   `EPKOS003`.
+///   `EPKOS001`.
 /// - [`DeserializeError::Truncated`] if the byte slice ends before all fields
 ///   have been read, or if a length prefix points past the end of the slice.
 /// - [`DeserializeError::TrailingBytes`] if there are extra bytes after the

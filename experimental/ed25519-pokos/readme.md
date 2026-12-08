@@ -100,7 +100,7 @@ to the crate.
 `serialize_proof` / `deserialize_proof` produce a versioned byte sequence:
 
 ```
-[magic: 8 bytes "EPKOS003"]
+[magic: 8 bytes "EPKOS001"]
 [commit_of_seed: 64 bytes]
 [public_key: 32 bytes]
 [context: 32 bytes]
