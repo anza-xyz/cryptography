@@ -12,7 +12,7 @@ The public statement is `(commit_of_seed, public_key, context)`.  The prover
 holds the secret `seed` and proves the following derivation chain in zero knowledge:
 
 ```
-commit_of_seed = SHA512("ed25519-pokos/commit/v2" || seed)
+commit_of_seed = SHA512("ed25519-pokos/commit/v1" || seed)
 scalar         = clamp(SHA512(seed)[0..32])
 public_key     = scalar · B
 ```
@@ -142,7 +142,7 @@ cargo run --release -p ed25519-pokos --example gen_verify_pokos
 Sample output (fixed seed `[7u8; 32]`, all-zero context, timings vary by machine):
 
 ```
-commit_of_seed: [96, 63, be, 62, 3a, e4, f6, a4, 8f, 0a, 3a, 35, 78, 1c, f7, 65, b0, 4e, 70, 7b, 20, b1, 39, 29, e7, ad, d0, a5, c4, c4, ed, 8f, d8, b2, bc, 03, be, 77, d2, 30, b5, 11, 0f, 48, 08, 5c, e2, a6, e9, dc, ba, 0b, d7, b0, 72, f6, 4b, 8a, d0, 9c, 8b, a5, af, ac]
+commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
 public_key: [ea, 4a, 6c, 63, e2, 9c, 52, 0a, be, f5, 50, 7b, 13, 2e, c5, f9, 95, 47, 76, ae, be, be, 7b, 92, 42, 1e, ea, 69, 14, 46, d2, 2c]
 context: [00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00]
 proving_time_ms: 1906

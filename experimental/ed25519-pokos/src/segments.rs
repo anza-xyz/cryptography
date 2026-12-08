@@ -32,7 +32,7 @@ pub(crate) const PAYLOAD_WORDS: usize = ED25519_SEED_LEN / 8;
 const DOMAIN_LEN: usize = 32;
 
 /// Domain label of the seed commitment, zero-padded to [`DOMAIN_LEN`] bytes.
-const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain(b"ed25519-pokos/commit/v2");
+const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain(b"ed25519-pokos/commit/v1");
 
 /// Zero-pads `label` to a domain label.  Fails at compile time if the label is too long.
 const fn domain(label: &[u8]) -> [u8; DOMAIN_LEN] {
@@ -156,6 +156,6 @@ mod tests {
         let block = segment_block(SegmentKind::Commit, SEED);
 
         assert_eq!(block[..DOMAIN_LEN], COMMIT_OF_SEED_DOMAIN);
-        assert!(COMMIT_OF_SEED_DOMAIN.starts_with(b"ed25519-pokos/commit/v2\0"));
+        assert!(COMMIT_OF_SEED_DOMAIN.starts_with(b"ed25519-pokos/commit/v1\0"));
     }
 }
