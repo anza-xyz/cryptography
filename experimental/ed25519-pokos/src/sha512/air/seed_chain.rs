@@ -6,8 +6,8 @@ use p3_matrix::dense::RowMajorMatrix;
 use super::{
     AIR_WIDTH, INITIAL_STATE, K, MessageAirBundle, PAYLOAD_WORDS, PERIODIC_BLOCK_START_SELECTOR,
     PERIODIC_COMMIT_FINAL_SELECTOR, PERIODIC_DERIVE_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR,
-    PERIODIC_HASH_FINAL_SELECTOR, PERIODIC_K_BASE, PERIODIC_PAYLOAD_WORD_SELECTOR,
-    PERIODIC_PAYLOAD_WORD0_SELECTOR, PERIODIC_ROUND_SELECTOR, PERIODIC_SEGMENT_HASH_SELECTOR,
+    PERIODIC_HASH_FINAL_SELECTOR, PERIODIC_K_BASE, PERIODIC_PAYLOAD_WORD0_SELECTOR,
+    PERIODIC_ROUND_SELECTOR, PERIODIC_SCHEDULE_SELECTOR, PERIODIC_SEGMENT_HASH_SELECTOR,
     PERIODIC_TRANSITION_SELECTOR, PERIODIC_W_BASE, PERIODIC_WIDTH, PUBLIC_VALUE_COUNT,
     PrivateSeedChainBlocks, Sha512Circuit, TRACE_ROWS, set_private_seed_chain_derive_final_carries,
     set_private_seed_chain_words, state_public_values, word_limbs,
@@ -70,8 +70,8 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
                 KoalaBear::from_bool(is_fixed_w),
             );
             set(
-                PERIODIC_PAYLOAD_WORD_SELECTOR,
-                KoalaBear::from_bool(payload_rows.contains(&row)),
+                PERIODIC_SCHEDULE_SELECTOR,
+                KoalaBear::from_bool((FIXED_BLOCK_WORDS..K.len()).contains(&row)),
             );
             for word in 0..PAYLOAD_WORDS {
                 set(
@@ -204,7 +204,7 @@ mod tests {
         for seg in 0..ACTIVE_SEGMENT_COUNT {
             for word in 0..PAYLOAD_WORDS {
                 let row = seg * TRACE_ROWS + PAYLOAD_WORD_START + word;
-                assert_eq!(columns[PERIODIC_PAYLOAD_WORD_SELECTOR][row], KoalaBear::ONE);
+                assert_eq!(columns[PERIODIC_SCHEDULE_SELECTOR][row], KoalaBear::ZERO);
                 assert_eq!(
                     columns[PERIODIC_PAYLOAD_WORD0_SELECTOR + word][row],
                     KoalaBear::ONE

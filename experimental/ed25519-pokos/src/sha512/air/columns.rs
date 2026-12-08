@@ -220,12 +220,15 @@ pub(super) const PERIODIC_ROUND_SELECTOR: usize = PERIODIC_TRANSITION_SELECTOR +
 /// 1 on rows 0..15 of each real segment except the payload rows 4..7, 0 elsewhere.
 pub(super) const PERIODIC_FIXED_INIT_W_SELECTOR: usize = PERIODIC_ROUND_SELECTOR + 1;
 
-/// 1 on rows 4..7 of each real segment, where `W` carries the private payload.
-pub(super) const PERIODIC_PAYLOAD_WORD_SELECTOR: usize = PERIODIC_FIXED_INIT_W_SELECTOR + 1;
+/// 1 on rows 16..79 of each real segment, where `W` follows the schedule recurrence.
+///
+/// A dedicated selector, rather than a product of the others, keeps the recurrence at
+/// degree 4: the quotient is split into chunks by the highest constraint degree.
+pub(super) const PERIODIC_SCHEDULE_SELECTOR: usize = PERIODIC_FIXED_INIT_W_SELECTOR + 1;
 
 /// First of four selectors, one per payload word: selector `i` is 1 only on row `4 + i` of
-/// each real segment.
-pub(super) const PERIODIC_PAYLOAD_WORD0_SELECTOR: usize = PERIODIC_PAYLOAD_WORD_SELECTOR + 1;
+/// each real segment, where `W` carries the private payload.
+pub(super) const PERIODIC_PAYLOAD_WORD0_SELECTOR: usize = PERIODIC_SCHEDULE_SELECTOR + 1;
 
 /// 1 on hash-of-sk segment rows, where the payload is `sk_seed` instead of the seed.
 pub(super) const PERIODIC_SEGMENT_HASH_SELECTOR: usize =

@@ -357,10 +357,7 @@ where
                 transition.assert_eq(next[lag_limb_col(lag, limb)], expected);
             }
         }
-        let sched_sel = sel(PERIODIC_ROUND_SELECTOR)
-            * (AB::Expr::ONE - sel(PERIODIC_FIXED_INIT_W_SELECTOR))
-            * (AB::Expr::ONE - sel(PERIODIC_PAYLOAD_WORD_SELECTOR));
-        constrain_schedule_recurrence(&mut transition, local, sched_sel);
+        constrain_schedule_recurrence(builder, local, sel(PERIODIC_SCHEDULE_SELECTOR));
 
         let mut last = builder.when_last_row();
         for word in WORD_W..WORD_COUNT {
