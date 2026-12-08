@@ -9,6 +9,7 @@ license = { workspace = true }
 
 [dependencies]
 bincode.workspace = true
+num-bigint.workspace = true
 solana-ed25519.workspace = true
 p3-air = "0.8.0"
 p3-challenger = "0.8.0"

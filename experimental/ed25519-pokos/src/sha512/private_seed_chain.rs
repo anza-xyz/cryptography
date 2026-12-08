@@ -1,8 +1,8 @@
 use super::{
     INITIAL_STATE, Sha512Circuit, Sha512ProofSettings, Sha512SegmentChainProof,
     air::{
-        MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, Sha512RoundAir,
-        state_public_values,
+        DIGEST_LIMBS, MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, Sha512RoundAir,
+        public_key_values, state_public_values,
     },
     deserialize_segment_chain_proof,
     proof_api::{
@@ -21,13 +21,11 @@ pub(crate) use crate::private_seed_chain::PrivateSeedChainPublic;
 
 /// All data needed to run the Plonky3 prover for one seed chain.
 ///
-/// `air_bundle` is always present.  `public` and `blocks` are only available
-/// in test builds, where they are used to check AIR trace correctness.
+/// `air_bundle` is always present.  `public` is only available in test builds,
+/// where it is used to check AIR trace correctness.
 pub(crate) struct PrivateSeedChainBundle {
     #[cfg(test)]
     pub(crate) public: PrivateSeedChainPublic,
-    #[cfg(test)]
-    pub(crate) blocks: PrivateSeedChainBlocks,
     pub(crate) air_bundle: MessageAirBundle,
 }
 
@@ -40,7 +38,7 @@ pub(crate) struct SealedPrivateSeedChainProof {
 /// Constructs the [`PrivateSeedChainBundle`] (AIR traces + public values) for `seed`.
 ///
 /// This builds the witness, the three padded SHA-512 blocks, and the full
-/// Plonky3 trace matrix, but does **not** run the prover.
+/// Plonky3 trace matrix, scalar multiplication included, but does **not** run the prover.
 /// Call [`prove_private_seed_chain`] to also produce the STARK proof.
 pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBundle {
     let witness = witness_from_seed(seed);
@@ -49,9 +47,10 @@ pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBun
 
     PrivateSeedChainBundle {
         #[cfg(test)]
-        public: crate::private_seed_chain::public_from_witness(witness),
-        #[cfg(test)]
-        blocks,
+        public: PrivateSeedChainPublic {
+            commit_of_seed: crate::commit_of_seed(seed),
+            public_key: derive_secret_key_material(seed).public_key,
+        },
         air_bundle,
     }
 }
@@ -148,21 +147,18 @@ fn witness_from_seed(seed: Seed) -> PrivateSeedChainWitness {
 pub(crate) fn public_values_from_statement(
     public: PrivateSeedChainPublic,
 ) -> [p3_koala_bear::KoalaBear; PUBLIC_VALUE_COUNT] {
-    let mut values = [p3_koala_bear::KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
-    let (commit_values, hash_values) = values.split_at_mut(PUBLIC_VALUE_COUNT / 2);
-    for (digest, digest_values) in [
-        (public.commit_of_seed, commit_values),
-        (public.hash_of_sk, hash_values),
-    ] {
-        // The proof exposes the pre-feed-forward SHA-512 round state at row 80, while the
-        // public statement exposes the post-feed-forward digest. Reconstruct the former by
-        // subtracting the standard initial chaining value word-by-word modulo 2^64.
-        let mut state = [0_u64; 8];
-        for (i, chunk) in digest.as_chunks::<8>().0.iter().enumerate() {
-            state[i] = u64::from_be_bytes(*chunk).wrapping_sub(INITIAL_STATE[i]);
-        }
-        digest_values.copy_from_slice(&state_public_values(state));
+    // The proof exposes the pre-feed-forward SHA-512 round state at row 80, while the
+    // public statement exposes the post-feed-forward digest. Reconstruct the former by
+    // subtracting the standard initial chaining value word-by-word modulo 2^64.
+    let mut state = [0_u64; 8];
+    for (i, chunk) in public.commit_of_seed.as_chunks::<8>().0.iter().enumerate() {
+        state[i] = u64::from_be_bytes(*chunk).wrapping_sub(INITIAL_STATE[i]);
     }
+
+    let mut values = [p3_koala_bear::KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
+    let (commit_values, key_values) = values.split_at_mut(DIGEST_LIMBS);
+    commit_values.copy_from_slice(&state_public_values(state));
+    key_values.copy_from_slice(&public_key_values(&public.public_key));
     values
 }
 
@@ -170,7 +166,7 @@ fn blocks_from_witness(witness: PrivateSeedChainWitness) -> PrivateSeedChainBloc
     PrivateSeedChainBlocks {
         commit: segment_block(SegmentKind::Commit, witness.seed),
         derive: segment_block(SegmentKind::Derive, witness.seed),
-        hash_sk: segment_block(SegmentKind::HashSk, witness.sk_seed),
+        expand: segment_block(SegmentKind::Expand, witness.sk_seed),
     }
 }
 
@@ -193,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "proving under the default settings needs about 11 GB; run with --ignored"]
+    #[ignore = "proving under the default settings needs about 6 GB; run with --ignored"]
     fn default_settings_round_trip() {
         let settings = Sha512ProofSettings::default();
         let public = build_private_seed_chain_bundle(sample_seed()).public;
@@ -249,12 +245,16 @@ mod tests {
     }
 
     #[test]
-    fn statement_verifier_rejects_wrong_hash_of_sk() {
-        let mut public = build_private_seed_chain_bundle(sample_seed()).public;
+    fn statement_verifier_rejects_wrong_public_key() {
+        let public = build_private_seed_chain_bundle(sample_seed()).public;
         let sealed = prove_private_seed_chain(sample_seed()).unwrap();
-        public.hash_of_sk[0] ^= 1;
 
-        assert!(!verify_private_seed_chain_statement(&sealed, public));
+        // Any other y, the other parity of x, and the same y left unreduced.
+        for (byte, flip) in [(0, 1), (31, 0x80)] {
+            let mut wrong = public;
+            wrong.public_key[byte] ^= flip;
+            assert!(!verify_private_seed_chain_statement(&sealed, wrong));
+        }
     }
 
     #[test]
@@ -273,20 +273,6 @@ mod tests {
 
             assert!(!verify_private_seed_chain_statement(&sealed, shifted));
         }
-    }
-
-    #[test]
-    fn air_bundle_final_digest_matches_public_hash() {
-        let bundle = build_private_seed_chain_bundle(sample_seed());
-        let trace = Sha512Circuit::compress_block(&INITIAL_STATE, &bundle.blocks.hash_sk);
-        let mut digest = [0_u8; 64];
-        for (i, chunk) in digest.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-            *chunk = INITIAL_STATE[i]
-                .wrapping_add(trace.round_states[80][i])
-                .to_be_bytes();
-        }
-
-        assert_eq!(digest, bundle.public.hash_of_sk);
     }
 
     #[test]

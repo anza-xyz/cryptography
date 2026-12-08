@@ -1,9 +1,9 @@
-//! Internal SHA-512 AIR and proof helpers for the `ed25519-pokos` seed-chain statement.
+//! Internal AIR and proof helpers for the `ed25519-pokos` seed-chain statement.
 //!
 //! The active proof path is the dedicated private seed-chain construction used to prove:
-//! - `commit_of_seed = SHA512(domain_commit  || seed)`
-//! - `sk_seed        = SHA512(domain_derive  || seed)[0..32]`
-//! - `hash_of_sk     = SHA512(domain_hash_sk || sk_seed)`
+//! - `commit_of_seed = SHA512(domain_commit || seed)`
+//! - `sk_seed        = SHA512(domain_derive || seed)[0..32]`
+//! - `public_key     = clamp(SHA512(sk_seed)[0..32]) · B`
 //!
 //! Witness types ([`PrivateSeedChainPublic`], `PrivateSeedChainWitness`) and block
 //! helpers (`segment_block`) are defined in the outer `crate::private_seed_chain`
@@ -21,7 +21,7 @@ mod private_seed_chain;
 mod proof_api;
 mod trace;
 
-pub(crate) use air::{AIR_WIDTH, SEGMENT_ROWS};
+pub(crate) use air::{AIR_WIDTH, SCALAR_MUL_ROWS, SEGMENT_ROWS};
 pub use circuit::Sha512Circuit;
 pub use constants::INITIAL_STATE;
 pub(crate) use proof_api::{

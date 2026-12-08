@@ -1,6 +1,6 @@
 # Ed25519 Proof of Knowledge of Seed (POKOS)
 
-This crate is an experimental implementation testing (post-quantum) Proof of Knowledge (PoK) on an Ed25519 seed (see https://eprint.iacr.org/2025/1368). It constructs a zero-knowledge proof that a prover knows a seed used to derive an Ed25519 secret key—without revealing the seed or the key itself.
+This crate is an experimental implementation testing (post-quantum) Proof of Knowledge (PoK) on an Ed25519 seed (see https://eprint.iacr.org/2025/1368). It constructs a zero-knowledge proof that a prover knows a seed from which an Ed25519 public key derives—without revealing the seed or the secret key.
 
 This mechanism is useful for seamless blockchain migration, specifically on networks like Solana that natively rely on Ed25519 for account authentication. Because accounts are intrinsically tied to these public keys, a traditional transition to post-quantum signatures would require users to transfer assets and state to entirely new addresses. However, because EdDSA keys are deterministically derived from a seed (per RFC 8032), that seed can act as a reusable witness in a Post-Quantum Non-Interactive Zero-Knowledge (PQ-NIZK) proof. This allows a user to authorize a new quantum-safe key under their original on-chain identity, protecting dormant accounts and avoiding the friction of a network-wide asset migration even if the legacy public key has already been exposed.
 
@@ -8,23 +8,48 @@ The goal is not simply to prove knowledge of an Ed25519 secret key. The seed, or
 
 ## Protocol shape
 
-The public statement is `(commit_of_seed, hash_of_sk)`.  The prover holds the
+The public statement is `(commit_of_seed, public_key)`.  The prover holds the
 secret `seed` and proves the following derivation chain in zero knowledge:
 
 ```
-commit_of_seed = SHA512("ed25519-pokos/commit/v1"   || seed)
+commit_of_seed = SHA512("ed25519-pokos/commit/v1"    || seed)
 prf_output     = SHA512("ed25519-pokos/derive-sk/v1" || seed)
 sk_seed        = prf_output[0..32]
-hash_of_sk     = SHA512("ed25519-pokos/hash-sk/v1"  || sk_seed)
+scalar         = clamp(SHA512(sk_seed)[0..32])
+public_key     = scalar · B
 ```
 
 Each domain label is zero-padded to 32 bytes, then concatenated with the
 32-byte payload to form a single 64-byte message hashed in one SHA-512 block.
+The last two lines are Ed25519 key generation as RFC 8032 defines it, with
+`sk_seed` as the secret key, so `public_key` is an ordinary Ed25519 public key.
 
-All three SHA-512 evaluations are proved by a single Plonky3 STARK over the
-SHA-512 compression function.  The outer proof envelope is then signed by the
-Ed25519 key derived from `sk_seed`, binding the proof to the key owner without
-exposing either the seed or the secret key.
+A single Plonky3 STARK proves the whole chain: three SHA-512 compressions, then
+the scalar multiplication on the Ed25519 curve.  The statement is end to end:
+the proof itself binds the seed commitment to the public key, and nothing else
+authenticates it.  A verifier supplies the `public_key` it cares about as a
+public input.
+
+## Proving the public key
+
+The scalar multiplication is the expensive part: Ed25519 lives in a 255-bit
+field, and the proof works in a 31-bit one.  The AIR keeps it affordable in
+three ways.
+
+- **Fixed base.**  The scalar is read four bits at a time, and each of the 64
+  windows adds one point of a public table of base-point multiples to an affine
+  accumulator.  There are no doublings.  The table is a set of periodic columns,
+  so it is never committed, and it has Ed25519's clamping folded in.
+- **Complete addition.**  A step uses the complete twisted Edwards addition law,
+  so it has no special cases.  It proves four multiplications modulo
+  `2²⁵⁵ − 19`.
+- **Shared columns.**  A multiplication is checked as an integer equation, with
+  one operand as bits, the other as four-bit digits, and the quotient and
+  carries as bits.  These rows reuse the columns of the SHA-512 rows, so the
+  trace grows in height, from 256 to 1024 rows, and by only 5 columns in width.
+
+The final accumulator is shown to be reduced modulo `2²⁵⁵ − 19`, so only the
+canonical encoding of the public key verifies.
 
 ## Zero knowledge
 
@@ -33,59 +58,8 @@ The STARK runs in Plonky3's zero-knowledge mode: `HidingFriPcs` over a salted
 salted leaves, the trace is randomized before the quotient is computed, and the
 prover draws all of this from operating-system entropy, so two proofs of the
 same seed differ.  Nothing public is committed: the round constants, the fixed
-message words and the row selectors are periodic columns, which the prover and
-the verifier each evaluate from the AIR.
-
-## Security tradeoff
-
-This is a **temporary** construction.  It does not prove `sk → pk` inside the
-circuit; that link is enforced externally by the Ed25519 signature over the
-proof transcript.
-
-- The ZK proof ties `seed → sk`.
-- The Ed25519 signature ties `sk → pk`.
-
-This is weaker than a fully end-to-end statement because the linkage to `pk` is
-not proven inside the circuit — it is enforced by an external signature.
-
-In the pre-quantum setting this is sufficient: only the legitimate owner of `sk`
-can produce a valid signature.  In a post-quantum setting, once an adversary can
-recover `sk` from `pk`, the signature no longer adds meaningful security.  At
-that point the temporary authentication layer becomes unnecessary anyway, and the
-system can rely on the revealed `sk` directly.
-
-This construction should be read as a temporary engineering compromise, not as
-the ideal final statement.
-
-## Fully sound version
-
-The fully sound end-to-end statement would use these public inputs:
-- `commit_of_seed`
-- `pk`
-
-And prove:
-- `commit_of_seed` commits to some seed
-- the seed is transformed into the Ed25519 secret key `sk` by the specified PRF
-- the corresponding Ed25519 public key derived from `sk` is exactly `pk`
-
-This directly binds the seed commitment to the Ed25519 public key inside the
-proof, with no external signature required.
-
-## Why the fully sound version is not used here
-
-The main bottleneck is proving Ed25519 group operations inside the circuit under
-emulated arithmetic.  Our proof-of-concept for the fully end-to-end version
-exceeds **1 billion gates**.  The dominant cost is in-circuit elliptic-curve
-arithmetic for the `sk → pk` derivation.
-
-By contrast, this construction avoids that expensive step: instead of proving
-`sk → pk` in circuit it exposes `hash_of_sk` and delegates the `sk → pk` link
-to an external Ed25519 signature.  The result is far more practical:
-
-| Construction | Proof size (default settings) |
-|---|---|
-| This crate (temporary) | ~52 KB |
-| Fully end-to-end | not yet practical |
+message words, the base-point table and the row selectors are periodic columns,
+which the prover and the verifier each evaluate from the AIR.
 
 ## Crate layout
 
@@ -93,11 +67,13 @@ to an external Ed25519 signature.  The result is far more practical:
 src/
   lib.rs               — public types, constants, and re-exports
   prover.rs            — key derivation, statement assembly, proof generation
-  verifier.rs          — STARK verification, Ed25519 auth check, serialization
-  private_seed_chain.rs — public witness/layout types for the three-segment chain
+  verifier.rs          — STARK verification, serialization
+  private_seed_chain.rs — public witness/layout types for the SHA-512 segments
+  curve.rs             — reference Ed25519 arithmetic and the base-point table
   sha512/              — Plonky3 AIR, trace builder, constraints, proof API
     air.rs             — Sha512RoundAir (implements the Plonky3 Air trait)
-    circuit.rs         — Sha512Circuit: reference hash, block compression, trace gen
+    air/scalar_mul*.rs — rows, constraints and trace of the scalar multiplication
+    circuit.rs         — Sha512Circuit: block compression and trace generation
     private_seed_chain.rs — STARK prover/verifier for the seed chain
     proof_api/         — STARK config, FRI settings, serialization
 ```
@@ -110,12 +86,10 @@ verifier binary need not link any prover code.
 `serialize_proof` / `deserialize_proof` produce a versioned byte sequence:
 
 ```
-[magic: 8 bytes "EPKOS001"]
+[magic: 8 bytes "EPKOS002"]
 [commit_of_seed: 64 bytes]
-[hash_of_sk: 64 bytes]
+[public_key: 32 bytes]
 [sha512_proof_len: 8 bytes big-endian u64] [sha512_proof: N bytes]
-[authentication_key: 32 bytes]
-[authentication_signature: 64 bytes]
 ```
 
 ## Usage
@@ -129,13 +103,14 @@ let proof = gen_pokos(seed)?;
 
 // Inspect the public statement without running the verifier:
 println!("commit_of_seed: {:02x?}", proof.statement.commit_of_seed);
-println!("hash_of_sk:     {:02x?}", proof.statement.hash_of_sk);
+println!("public_key:     {:02x?}", proof.statement.public_key);
 
 // Serialize for transport:
 let proof_bytes = serialize_proof(&proof);
 
 // ── Verifier (can run in a separate process / binary) ─────────────────────
 let proof = deserialize_proof(&proof_bytes)?;
+// Check that `proof.statement.public_key` is the key you expect, then:
 verify_pokos(&proof)?;
 # Ok::<(), String>(())
 ```
@@ -150,12 +125,12 @@ Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
 
 ```
 commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
-hash_of_sk: [52, 5c, 52, 0a, 8a, 61, bf, 28, df, 5b, a5, 4e, 31, fe, 53, 2d, 43, 3a, 35, 91, 5d, 6e, 78, 71, 4f, 01, 4c, de, c7, d8, 5f, 48, 9e, 91, a4, 3a, c9, be, 1b, ce, 63, a1, 15, 79, 84, 14, b4, ef, 06, c6, ec, c9, 60, 78, 0a, 52, 0c, ff, 48, d8, 75, fd, 6a, 67]
-proving_time_ms: 1602
-verification_time_ms: 1
-air_trace_rows: 256
-air_trace_cols: 452
-proof_bytes: 52281
+public_key: [84, 96, f3, 7b, 16, de, 2c, 7c, d0, e4, 85, a5, c4, 51, 9a, 15, 79, 4a, 05, b4, 0d, 34, c5, f1, ab, 1e, 7c, 2c, 96, 2a, 66, 11]
+proving_time_ms: 1831
+verification_time_ms: 74
+air_trace_rows: 1024
+air_trace_cols: 457
+proof_bytes: 66293
 verification: ok
 ```
 
@@ -164,31 +139,29 @@ kilobyte or so from run to run, because the proof is randomized.
 
 ## Proof size and prover cost
 
-The default `Sha512ProofSettings` minimize proof size at 100 bits of
-conjectured security, as Plonky3's estimator computes it (a unit test checks
-this).  Every FRI query opens a full row of the 452-column trace, so the proof
-grows with the query count; the defaults buy queries down with a `2^13` blowup.
+The default `Sha512ProofSettings` reach 100 bits of conjectured security, as
+Plonky3's estimator computes it (a unit test checks this).  Every FRI query
+opens a full row of the 457-column trace, so the proof grows with the query
+count, and a larger blowup buys queries down at the price of prover memory.
 Grinding is capped at 12 bits per site, so it adds only milliseconds:
 
 | log blowup | Queries | Proof size | Prover peak memory | Proving time |
 |---|---|---|---|---|
-| 9 | 10 | ~60 KB | ~0.7 GB | ~0.15 s |
-| 10 | 9 | ~58 KB | ~1.4 GB | ~0.25 s |
-| 12 | 8 | ~56 KB | ~5.4 GB | ~0.9 s |
-| **13 (default)** | **7** | **~52 KB** | **~11 GB** | **~1.8 s** |
+| 9 | 10 | ~69 KB | ~2.9 GB | ~1.5 s |
+| **10 (default)** | **9** | **~66 KB** | **~5.6 GB** | **~1.8 s** |
+| 12 | 8 | ~62 KB | ~22 GB | ~4.3 s |
 
 Prover memory doubles with each step of blowup.  Measured on an Apple
-M-series laptop.  The verifier is unaffected: it commits to nothing and
-verifies in a millisecond or two.
+M-series laptop.  The verifier commits to nothing, but it evaluates the
+base-point table and the multiplication constraints, and takes about 75 ms.
 
 ## Current implementation status
 
-- The STARK proves all three SHA-512 relations in a single concatenated
-  three-segment proof.
-- The authentication key and signature use the Ed25519 implementation in this
-  repo (`solana-ed25519` crate).
-- The `sk → pk` link is **not** proved inside the circuit; it remains external
-  and is enforced by the Ed25519 signature over the proof statement.
+- The STARK proves the three SHA-512 relations and the scalar multiplication in
+  a single proof, with `public_key` as a public input.
+- The reference arithmetic that builds the witness and the base-point table is
+  not constant time.
 - The proof settings (`Sha512ProofSettings`) are configurable, but the
   verifier enforces minimum security thresholds and rejects proofs produced
   with weaker parameters.
+- The construction is experimental and unaudited.

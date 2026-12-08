@@ -731,6 +731,7 @@ name = "ed25519-pokos"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "num-bigint 0.5.1",
  "p3-air",
  "p3-challenger",
  "p3-commit",

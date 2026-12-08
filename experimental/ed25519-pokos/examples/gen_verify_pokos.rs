@@ -20,7 +20,7 @@ fn main() -> Result<(), String> {
     verify_pokos(&decoded).map_err(|err| format!("round-trip verification failed: {err:?}"))?;
 
     println!("commit_of_seed: {:02x?}", proof.statement.commit_of_seed);
-    println!("hash_of_sk: {:02x?}", proof.statement.hash_of_sk);
+    println!("public_key: {:02x?}", proof.statement.public_key);
     println!("proving_time_ms: {}", proving_time.as_millis());
     println!("verification_time_ms: {}", verification_time.as_millis());
     println!(
