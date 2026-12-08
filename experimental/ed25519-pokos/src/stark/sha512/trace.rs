@@ -1,7 +1,7 @@
 /// Full execution witness for one SHA-512 block compression.
 ///
 /// `BlockTrace` captures every intermediate value produced during the compression of a
-/// single 128-byte message block.  It is produced by [`crate::sha512::Sha512Circuit::compress_block`]
+/// single 128-byte message block.  It is produced by [`crate::stark::Sha512Circuit::compress_block`]
 /// and consumed by the AIR trace builder to populate the witness matrix.
 ///
 /// ## Lifecycle

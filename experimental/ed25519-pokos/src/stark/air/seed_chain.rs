@@ -14,9 +14,7 @@ use super::{
     write_payload,
 };
 use crate::FIXED_BLOCK_WORDS;
-use crate::private_seed_chain::{
-    ACTIVE_AIR_TRACE_ROWS, ACTIVE_SEGMENT_COUNT, SegmentKind, segment_layout,
-};
+use crate::segments::{ACTIVE_AIR_TRACE_ROWS, ACTIVE_SEGMENT_COUNT, SegmentKind, segment_layout};
 
 /// Row of a segment that holds the working state after the last round.
 const FINAL_ROW: usize = ROUNDS;
@@ -171,7 +169,7 @@ mod tests {
     use super::super::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE, SeedChainAir};
     use super::*;
     use crate::curve::WINDOW_ENTRIES;
-    use crate::private_seed_chain::segment_block;
+    use crate::segments::segment_block;
 
     #[test]
     fn periodic_columns_mark_seed_chain_roles() {
@@ -424,7 +422,7 @@ mod tests {
         let scalar: [u8; 32] = Sha512::digest([7_u8; 32])[..32].try_into().unwrap();
         let payload_row = |payload: [u8; 32]| {
             let mut row = [KoalaBear::ZERO; AIR_WIDTH];
-            write_payload(&mut row, crate::private_seed_chain::payload_words(payload));
+            write_payload(&mut row, crate::segments::payload_words(payload));
             row
         };
 

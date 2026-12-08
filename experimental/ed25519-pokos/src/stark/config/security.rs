@@ -5,8 +5,8 @@ use p3_field::coset::TwoAdicMultiplicativeCoset;
 use p3_uni_stark::{AirLayout, ConjecturedSecurity, OpeningShape, StarkSecurityParams};
 
 use super::{NUM_RANDOM_CODEWORDS, ProofSettings, Val, fri_parameters};
-use crate::private_seed_chain::ACTIVE_AIR_TRACE_ROWS;
-use crate::sha512::air::SeedChainAir;
+use crate::segments::ACTIVE_AIR_TRACE_ROWS;
+use crate::stark::air::SeedChainAir;
 
 /// log2 of the challenge field's size: four KoalaBear coordinates.
 const CHALLENGE_FIELD_BITS: usize = 124;

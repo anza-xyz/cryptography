@@ -14,9 +14,6 @@ use rand::rngs::StdRng;
 
 #[cfg(test)]
 mod security;
-mod seed_chain;
-
-pub(crate) use seed_chain::{deserialize_seed_chain_proof, serialize_seed_chain_proof};
 
 pub type Val = KoalaBear;
 type ByteHash = Keccak256Hash;

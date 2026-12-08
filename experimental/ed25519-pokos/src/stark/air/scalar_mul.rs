@@ -69,7 +69,7 @@ use super::columns::{
     SEGMENT_ROWS,
 };
 use crate::curve::{FIELD_BITS, WINDOW_COUNT, WINDOW_ENTRIES, base_table};
-use crate::private_seed_chain::ACTIVE_SEGMENT_COUNT;
+use crate::segments::ACTIVE_SEGMENT_COUNT;
 
 // ─── Rows ────────────────────────────────────────────────────────────────────
 

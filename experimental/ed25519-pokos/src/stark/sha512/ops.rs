@@ -2,7 +2,7 @@
 //!
 //! Each function here corresponds directly to a named operation in FIPS 180-4 §4.1.3.
 //! They operate on bare `u64` values and are used both by the reference SHA-512
-//! implementation ([`crate::sha512::Sha512Circuit`]) and by the AIR trace builder to
+//! implementation ([`crate::stark::Sha512Circuit`]) and by the AIR trace builder to
 //! populate witness columns.
 
 /// SHA-512 Choose function — Ch(x, y, z).

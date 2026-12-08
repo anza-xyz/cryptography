@@ -2,7 +2,7 @@
 
 use bincode::Options;
 
-use super::SeedChainStarkProof;
+use super::config::SeedChainStarkProof;
 
 /// Largest encoded proof the verifier decodes, about fifteen times a default proof.
 ///

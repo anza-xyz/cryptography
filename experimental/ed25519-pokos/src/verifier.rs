@@ -5,7 +5,7 @@
 //! proof guarantees that the prover knew a seed that `commit_of_seed` commits to and
 //! from which `public_key` derives, and that it made the proof for `context`.
 
-use crate::sha512::verify_seed_chain;
+use crate::stark::verify_seed_chain;
 use crate::{
     DeserializeError, PROOF_FORMAT_MAGIC, SeedChainProofEnvelope, SeedChainStatement, VerifyError,
 };

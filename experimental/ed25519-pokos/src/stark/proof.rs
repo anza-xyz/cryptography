@@ -1,19 +1,17 @@
 //! Proves and verifies the seed chain with Plonky3.
 
 use super::{
-    INITIAL_STATE, ProofSettings, Sha512Circuit,
     air::{
         DIGEST_LIMBS, MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, SeedChainAir,
         public_key_values, state_public_values,
     },
-    proof_api::{
-        Blinding, deserialize_seed_chain_proof, meets_minimum_verifier_policy,
-        serialize_seed_chain_proof, setup_config,
-    },
+    config::{Blinding, ProofSettings, meets_minimum_verifier_policy, setup_config},
+    encoding::{deserialize_seed_chain_proof, serialize_seed_chain_proof},
+    sha512::{INITIAL_STATE, Sha512Circuit},
 };
 use crate::{
     Context, ProveError, Seed, SeedChainStatement,
-    private_seed_chain::{SegmentKind, segment_block},
+    segments::{SegmentKind, segment_block},
 };
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;

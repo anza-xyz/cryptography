@@ -4,7 +4,7 @@
 //! [`gen_pokos`] runs the STARK prover and wraps the result into a
 //! [`SeedChainProofEnvelope`].
 
-use crate::sha512::prove_seed_chain;
+use crate::stark::prove_seed_chain;
 use crate::{
     COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, ProveError, PublicKeyBytes, Seed,
     SeedChainProofEnvelope, SeedChainStatement, encode_domain_message, sha512,

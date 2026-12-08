@@ -98,9 +98,9 @@ const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain32(b"ed25519-pokos/commit/
 const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS003";
 
 mod curve;
-pub mod private_seed_chain;
 pub mod prover;
-mod sha512;
+pub mod segments;
+mod stark;
 pub mod verifier;
 
 // ─── Type aliases ─────────────────────────────────────────────────────────────

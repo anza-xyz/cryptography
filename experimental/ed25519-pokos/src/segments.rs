@@ -25,12 +25,12 @@ pub const ACTIVE_SEGMENT_COUNT: usize = 2;
 
 /// Total number of AIR trace rows: the two segments, then the scalar multiplication,
 /// padded to a power of two.
-pub const ACTIVE_AIR_TRACE_ROWS: usize = (ACTIVE_SEGMENT_COUNT * crate::sha512::SEGMENT_ROWS
-    + crate::sha512::SCALAR_MUL_ROWS)
+pub const ACTIVE_AIR_TRACE_ROWS: usize = (ACTIVE_SEGMENT_COUNT * crate::stark::SEGMENT_ROWS
+    + crate::stark::SCALAR_MUL_ROWS)
     .next_power_of_two();
 
 /// Number of columns in the AIR trace.
-pub const ACTIVE_AIR_TRACE_COLS: usize = crate::sha512::AIR_WIDTH;
+pub const ACTIVE_AIR_TRACE_COLS: usize = crate::stark::AIR_WIDTH;
 
 /// Identifies which of the two seed-chain segments a layout or constraint belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

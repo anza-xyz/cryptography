@@ -54,19 +54,12 @@
 //! The seed-chain-specific trace assembly is split into `air/seed_chain.rs` so this file
 //! can stay focused on the SHA-512 round constraints and base trace layout.
 
-#[path = "air/columns.rs"]
 mod columns;
-#[path = "air/constraints.rs"]
 mod constraints;
-#[path = "air/scalar_mul.rs"]
 mod scalar_mul;
-#[path = "air/scalar_mul_constraints.rs"]
 mod scalar_mul_constraints;
-#[path = "air/scalar_mul_trace.rs"]
 mod scalar_mul_trace;
-#[path = "air/seed_chain.rs"]
 mod seed_chain;
-#[path = "air/trace_builder.rs"]
 mod trace_builder;
 
 use std::borrow::Cow;
@@ -77,9 +70,9 @@ use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
 
-use super::circuit::Sha512Circuit;
-use super::constants::{INITIAL_STATE, K};
-use super::ops::{ch, maj};
+use super::sha512::Sha512Circuit;
+use super::sha512::constants::{INITIAL_STATE, K};
+use super::sha512::ops::{ch, maj};
 use columns::*;
 use constraints::*;
 use scalar_mul::PERIODIC_WIDTH;

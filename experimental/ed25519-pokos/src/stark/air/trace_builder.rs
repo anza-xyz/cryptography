@@ -11,9 +11,9 @@ use super::columns::{
     feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
 use crate::FIXED_BLOCK_WORDS;
-use crate::sha512::constants::{INITIAL_STATE, K};
-use crate::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
-use crate::sha512::trace::BlockTrace;
+use crate::stark::sha512::constants::{INITIAL_STATE, K};
+use crate::stark::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use crate::stark::sha512::trace::BlockTrace;
 
 /// One trace row.
 pub(super) type Row = [KoalaBear; AIR_WIDTH];

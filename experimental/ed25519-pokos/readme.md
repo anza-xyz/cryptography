@@ -76,17 +76,19 @@ which the prover and the verifier each evaluate from the AIR.
 
 ```
 src/
-  lib.rs               — public types, constants, and re-exports
-  prover.rs            — key derivation, statement assembly, proof generation
-  verifier.rs          — STARK verification, serialization
-  private_seed_chain.rs — public witness/layout types for the SHA-512 segments
-  curve.rs             — reference Ed25519 arithmetic and the base-point table
-  sha512/              — Plonky3 AIR, trace builder, constraints, proof API
-    air.rs             — SeedChainAir (implements the Plonky3 Air trait)
+  lib.rs            — public types, errors, and re-exports
+  prover.rs         — statement assembly, proof generation
+  verifier.rs       — proof verification, wire format
+  segments.rs       — the SHA-512 blocks of the chain and the trace size
+  curve.rs          — reference Ed25519 arithmetic and the base-point table
+  stark/            — the STARK that proves the chain
+    proof.rs        — runs the Plonky3 prover and verifier
+    config.rs       — STARK configuration and FRI settings
+    encoding.rs     — byte encoding of a proof
+    sha512/         — reference SHA-512 compression, the witness of a segment
+    air.rs          — SeedChainAir (implements the Plonky3 Air trait)
+    air/            — columns, constraints and trace of the SHA-512 rounds
     air/scalar_mul*.rs — rows, constraints and trace of the scalar multiplication
-    circuit.rs         — Sha512Circuit: block compression and trace generation
-    private_seed_chain.rs — STARK prover/verifier for the seed chain
-    proof_api/         — STARK config, FRI settings, serialization
 ```
 
 The `prover` and `verifier` modules are intentionally separated so that a
