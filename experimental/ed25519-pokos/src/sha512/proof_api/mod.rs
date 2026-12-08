@@ -11,15 +11,12 @@ use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
 use p3_uni_stark::{Proof, StarkConfig};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod security;
 mod seed_chain;
 
-pub(crate) use seed_chain::{
-    SeedChainProof, deserialize_seed_chain_proof, serialize_seed_chain_proof,
-};
+pub(crate) use seed_chain::{deserialize_seed_chain_proof, serialize_seed_chain_proof};
 
 pub type Val = KoalaBear;
 type ByteHash = Keccak256Hash;
@@ -42,7 +39,6 @@ const MIN_VERIFIER_LOG_BLOWUP: usize = 3;
 const MIN_VERIFIER_NUM_QUERIES: usize = 2;
 const MIN_VERIFIER_COMMIT_POW_BITS: usize = 1;
 const MIN_VERIFIER_QUERY_POW_BITS: usize = 1;
-const MAX_INNER_PROOF_BYTES: usize = 16 * 1024 * 1024;
 /// Most proof-of-work bits the default settings spend at any one grinding site.  Grinding
 /// is a search the prover repeats for every proof, so the defaults keep it cheap and reach
 /// their security level with queries instead.
@@ -56,14 +52,15 @@ pub type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 
 /// FRI and transcript parameters for the STARK prover and verifier.
 ///
-/// Both prover and verifier must use identical settings.
+/// Both prover and verifier must use identical settings.  A proof does not carry them:
+/// they are fixed by the protocol, and a proof made under other settings does not verify.
 ///
 /// The defaults reach 100 bits of conjectured security under Plonky3's estimator with 9
 /// queries, at the smallest blowup that allows so few: `2^10`, which needs about 6 GB at
 /// peak.  A `2^12` blowup saves one more query for four times the memory.  No grinding
 /// site asks for more than [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an
 /// audited policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProofSettings {
     /// Log2 of FRI blowup factor.
     pub log_blowup: usize,

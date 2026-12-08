@@ -4,10 +4,10 @@
 //! [`gen_pokos`] runs the STARK prover and wraps the result into a
 //! [`SeedChainProofEnvelope`].
 
-use crate::sha512::prove_private_seed_chain;
+use crate::sha512::prove_seed_chain;
 use crate::{
-    COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, PublicKeyBytes, Seed, SeedChainProofBundle,
-    SeedChainProofEnvelope, SeedChainStatement, encode_domain_message, sha512,
+    COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, PublicKeyBytes, Seed, SeedChainProofEnvelope,
+    SeedChainStatement, encode_domain_message, sha512,
 };
 use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
 
@@ -47,8 +47,6 @@ pub fn statement_from_seed(seed: Seed, context: Context) -> SeedChainStatement {
 pub fn gen_pokos(seed: Seed, context: Context) -> Result<SeedChainProofEnvelope, String> {
     Ok(SeedChainProofEnvelope {
         statement: statement_from_seed(seed, context),
-        proof: SeedChainProofBundle {
-            sealed_proof: prove_private_seed_chain(seed, context)?.sealed_proof,
-        },
+        proof: prove_seed_chain(seed, context)?,
     })
 }

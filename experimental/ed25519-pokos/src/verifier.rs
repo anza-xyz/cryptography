@@ -5,12 +5,9 @@
 //! proof guarantees that the prover knew a seed that `commit_of_seed` commits to and
 //! from which `public_key` derives, and that it made the proof for `context`.
 
-use crate::sha512::{
-    PrivateSeedChainPublic, SealedPrivateSeedChainProof, verify_private_seed_chain_statement,
-};
+use crate::sha512::verify_seed_chain;
 use crate::{
-    DeserializeError, PROOF_FORMAT_MAGIC, SeedChainProofBundle, SeedChainProofEnvelope,
-    SeedChainStatement, VerifyError,
+    DeserializeError, PROOF_FORMAT_MAGIC, SeedChainProofEnvelope, SeedChainStatement, VerifyError,
 };
 
 /// Verifies a [`SeedChainProofEnvelope`].
@@ -23,17 +20,7 @@ use crate::{
 /// [`VerifyError::InvalidProof`] if the STARK proof is invalid or does not match
 /// `proof.statement`.
 pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
-    let verified = verify_private_seed_chain_statement(
-        &SealedPrivateSeedChainProof {
-            sealed_proof: proof.proof.sealed_proof.clone(),
-        },
-        PrivateSeedChainPublic {
-            commit_of_seed: proof.statement.commit_of_seed,
-            public_key: proof.statement.public_key,
-            context: proof.statement.context,
-        },
-    );
-    if verified {
+    if verify_seed_chain(&proof.proof, &proof.statement) {
         Ok(())
     } else {
         Err(VerifyError::InvalidProof)
@@ -60,8 +47,8 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
     bytes.extend_from_slice(&proof.statement.commit_of_seed);
     bytes.extend_from_slice(&proof.statement.public_key);
     bytes.extend_from_slice(&proof.statement.context);
-    bytes.extend_from_slice(&(proof.proof.sealed_proof.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(&proof.proof.sealed_proof);
+    bytes.extend_from_slice(&(proof.proof.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&proof.proof);
     bytes
 }
 
@@ -86,9 +73,7 @@ pub fn deserialize_proof(bytes: &[u8]) -> Result<SeedChainProofEnvelope, Deseria
         public_key: cursor.read_array()?,
         context: cursor.read_array()?,
     };
-    let proof = SeedChainProofBundle {
-        sealed_proof: cursor.read_vec()?,
-    };
+    let proof = cursor.read_vec()?;
 
     if !cursor.is_at_end() {
         return Err(DeserializeError::TrailingBytes);

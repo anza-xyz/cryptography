@@ -4,10 +4,6 @@
 //! - `commit_of_seed = SHA512(domain_commit || seed)`
 //! - `public_key     = clamp(SHA512(seed)[0..32]) · B`
 //!
-//! The public statement type ([`PrivateSeedChainPublic`]) and block
-//! helpers (`segment_block`) are defined in the outer `crate::private_seed_chain`
-//! module and imported here, so each type has exactly one definition.
-//!
 //! [`Sha512Circuit`] and the AIR submodules provide the trace-generation and
 //! constraint machinery; [`private_seed_chain`] wires them into the Plonky3
 //! prover and verifier.
@@ -23,11 +19,5 @@ mod trace;
 pub(crate) use air::{AIR_WIDTH, SCALAR_MUL_ROWS, SEGMENT_ROWS};
 pub use circuit::Sha512Circuit;
 pub use constants::INITIAL_STATE;
-pub(crate) use proof_api::{
-    ProofSettings, SeedChainProof, deserialize_seed_chain_proof, serialize_seed_chain_proof,
-};
-
-pub(crate) use private_seed_chain::{
-    PrivateSeedChainPublic, SealedPrivateSeedChainProof, prove_private_seed_chain,
-    verify_private_seed_chain_statement,
-};
+pub(crate) use private_seed_chain::{prove_seed_chain, verify_seed_chain};
+pub(crate) use proof_api::ProofSettings;

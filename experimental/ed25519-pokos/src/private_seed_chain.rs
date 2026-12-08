@@ -16,8 +16,8 @@
 //! STARK circuit is involved).
 
 use crate::{
-    COMMIT_OF_SEED_DOMAIN, Context, DigestBytes, FIXED_BLOCK_WORDS, PAYLOAD_WORD_COUNT,
-    PublicKeyBytes, Seed, block_words, fixed_single_block, key_expansion_block,
+    COMMIT_OF_SEED_DOMAIN, FIXED_BLOCK_WORDS, PAYLOAD_WORD_COUNT, Seed, block_words,
+    fixed_single_block, key_expansion_block,
 };
 
 /// Number of SHA-512 segments in the seed chain (commit, expand).
@@ -52,17 +52,6 @@ impl SegmentKind {
             Self::Expand => 0,
         }
     }
-}
-
-/// The public outputs of the seed chain, visible to the verifier.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PrivateSeedChainPublic {
-    /// `SHA512(COMMIT_OF_SEED_DOMAIN || seed)`.
-    pub commit_of_seed: DigestBytes,
-    /// The Ed25519 public key whose secret key is the seed.
-    pub public_key: PublicKeyBytes,
-    /// What the proof is bound to.
-    pub context: Context,
 }
 
 /// The fully expanded block layout for a single seed-chain segment.

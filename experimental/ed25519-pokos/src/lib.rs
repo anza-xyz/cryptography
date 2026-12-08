@@ -139,17 +139,6 @@ pub struct SeedChainStatement {
     pub context: Context,
 }
 
-/// A sealed (serialized) Plonky3 STARK proof for the seed chain.
-///
-/// The `sealed_proof` bytes are the full STARK proof bundle produced by the
-/// Plonky3 prover.  The format is internal to this crate; use
-/// [`serialize_proof`] / [`deserialize_proof`] to transport the outer envelope.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SeedChainProofBundle {
-    /// Raw bytes of the serialized Plonky3 STARK proof.
-    pub sealed_proof: Vec<u8>,
-}
-
 /// A complete, self-contained proof envelope for the POKOS statement: the public
 /// statement and the STARK proof that it derives from some hidden seed.
 ///
@@ -159,8 +148,9 @@ pub struct SeedChainProofBundle {
 pub struct SeedChainProofEnvelope {
     /// The public outputs of the seed-chain derivation.
     pub statement: SeedChainStatement,
-    /// The STARK proof of the derivation chain.
-    pub proof: SeedChainProofBundle,
+    /// The encoded Plonky3 STARK proof of the chain.  The encoding is internal to this
+    /// crate.
+    pub proof: Vec<u8>,
 }
 
 /// Errors returned by [`verify_pokos`].
@@ -334,7 +324,7 @@ mod tests {
     #[test]
     fn rejects_tampered_proof() {
         let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
-        proof.proof.sealed_proof[0] ^= 1;
+        proof.proof[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
     }
