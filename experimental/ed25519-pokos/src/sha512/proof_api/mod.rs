@@ -42,6 +42,10 @@ const MIN_VERIFIER_NUM_QUERIES: usize = 2;
 const MIN_VERIFIER_COMMIT_POW_BITS: usize = 1;
 const MIN_VERIFIER_QUERY_POW_BITS: usize = 1;
 const MAX_INNER_PROOF_BYTES: usize = 16 * 1024 * 1024;
+/// Most proof-of-work bits the default settings spend at any one grinding site.  Grinding
+/// is a search the prover repeats for every proof, so the defaults keep it cheap and reach
+/// their security level with queries instead.
+const MAX_DEFAULT_GRINDING_BITS: usize = 12;
 
 /// Concrete Plonky3 STARK configuration used by this crate.
 pub type Sha512StarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
@@ -55,7 +59,8 @@ pub type Sha512StarkProof = Proof<Sha512StarkConfig>;
 ///
 /// The defaults give the smallest proof found that reaches 100 bits of conjectured security
 /// under Plonky3's estimator, trading prover memory for size: a `2^10` blowup needs about
-/// 11 GB at peak and cuts the queries to 8.  They are not an audited policy.
+/// 11 GB at peak and cuts the queries to 9.  No grinding site asks for more than
+/// [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an audited policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sha512ProofSettings {
     /// Log2 of FRI blowup factor.
@@ -87,10 +92,10 @@ impl Default for Sha512ProofSettings {
             log_blowup: 10,
             log_final_poly_len: 6,
             max_log_arity: 4,
-            num_queries: 8,
-            commit_proof_of_work_bits: 16,
-            query_proof_of_work_bits: 24,
-            batch_proof_of_work_bits: 12,
+            num_queries: 9,
+            commit_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
+            query_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
+            batch_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
             merkle_cap_height: 0,
             rng_seed: 1,
         }
