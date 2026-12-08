@@ -5,8 +5,8 @@
 //!
 //! # Protocol shape
 //!
-//! The public statement is `(commit_of_seed, public_key)`.  The prover holds the
-//! secret `seed` and proves the following chain in zero knowledge:
+//! The public statement is `(commit_of_seed, public_key, context)`.  The prover holds
+//! the secret `seed` and proves the following chain in zero knowledge:
 //!
 //! ```text
 //! commit_of_seed  = SHA512(domain_commit || seed)
@@ -19,19 +19,26 @@
 //! whole chain: two SHA-512 compressions, then a fixed-base scalar multiplication on the
 //! Ed25519 curve.  Nothing but the proof authenticates the statement.
 //!
+//! The `context` is 32 bytes that the proof is bound to through its Fiat-Shamir
+//! transcript, and that the chain does not otherwise use.  It says what the proof
+//! authorizes, for example a hash of the post-quantum public key that takes over the
+//! account, so that a proof made for one purpose does not verify for another.
+//!
 //! # Quick start
 //!
 //! ```rust,ignore
-//! use ed25519_pokos::{Seed, gen_pokos, verify_pokos, serialize_proof, deserialize_proof};
+//! use ed25519_pokos::{Context, Seed, gen_pokos, verify_pokos, serialize_proof, deserialize_proof};
 //!
 //! let seed: Seed = [7_u8; 32];
+//! let context: Context = [0_u8; 32];
 //!
 //! // Prover side
-//! let proof = gen_pokos(seed)?;
+//! let proof = gen_pokos(seed, context)?;
 //! let bytes = serialize_proof(&proof);
 //!
 //! // Verifier side
 //! let proof = deserialize_proof(&bytes)?;
+//! assert_eq!(proof.statement.context, context);
 //! verify_pokos(&proof)?;
 //! # Ok::<(), String>(())
 //! ```
@@ -48,6 +55,9 @@ pub const ED25519_SEED_LEN: usize = 32;
 
 /// Byte length of an Ed25519 compressed public key (32 bytes).
 pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
+
+/// Byte length of the context a proof is bound to (32 bytes).
+pub const CONTEXT_LEN: usize = 32;
 
 // ─── SHA-512 block-layout constants ──────────────────────────────────────────
 
@@ -82,8 +92,8 @@ const COMMIT_OF_SEED_DOMAIN: [u8; DOMAIN_LEN] = domain32(b"ed25519-pokos/commit/
 
 /// Magic bytes at the start of a serialized [`SeedChainProofEnvelope`].
 ///
-/// "EPKOS002" — Ed25519 POKOS format version 2.
-const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS002";
+/// "EPKOS003" — Ed25519 POKOS format version 3.
+const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS003";
 
 mod curve;
 pub mod private_seed_chain;
@@ -107,16 +117,26 @@ pub type CommitOfSeedDigest = DigestBytes;
 /// A compressed Ed25519 public key.
 pub type PublicKeyBytes = [u8; ED25519_PUBLIC_KEY_LEN];
 
+/// The context a proof is bound to: 32 bytes chosen by the protocol that uses the proof.
+///
+/// A proof verifies only under the context it was made for.  The bytes are opaque to
+/// this crate.  They are meant to hold a hash of what the proof authorizes, such as the
+/// post-quantum public key that takes over the account.
+pub type Context = [u8; CONTEXT_LEN];
+
 // ─── Public types ─────────────────────────────────────────────────────────────
 
 /// The public statement proved by a [`SeedChainProofEnvelope`]: "I know a seed that
-/// `commit_of_seed` commits to and from which `public_key` derives."
+/// `commit_of_seed` commits to and from which `public_key` derives, and I say so for
+/// `context`."
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeedChainStatement {
     /// `SHA512(COMMIT_OF_SEED_DOMAIN || seed)` — public commitment to the seed.
     pub commit_of_seed: CommitOfSeedDigest,
     /// The Ed25519 public key whose secret key is the seed.
     pub public_key: PublicKeyBytes,
+    /// What the proof is bound to.  The verifier must check that it is the expected one.
+    pub context: Context,
 }
 
 /// A sealed (serialized) Plonky3 STARK proof for the seed chain.
@@ -255,16 +275,26 @@ mod tests {
         [7_u8; ED25519_SEED_LEN]
     }
 
+    const CONTEXT: Context = [3_u8; CONTEXT_LEN];
+
+    #[test]
+    fn rejects_wrong_context() {
+        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        proof.statement.context[0] ^= 1;
+
+        assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
+    }
+
     #[test]
     fn round_trip_proof_verifies() {
-        let proof = gen_pokos(sample_seed()).unwrap();
+        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
 
         assert_eq!(verify_pokos(&proof), Ok(()));
     }
 
     #[test]
     fn proof_serialization_round_trip() {
-        let proof = gen_pokos(sample_seed()).unwrap();
+        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         let encoded = serialize_proof(&proof);
         let decoded = deserialize_proof(&encoded).unwrap();
 
@@ -279,14 +309,14 @@ mod tests {
         let expected = VerificationKeyBytes::from(&SigningKey::from(sample_seed()));
 
         assert_eq!(
-            statement_from_seed(sample_seed()).public_key,
+            statement_from_seed(sample_seed(), CONTEXT).public_key,
             <[u8; 32]>::from(expected)
         );
     }
 
     #[test]
     fn rejects_wrong_commitment() {
-        let mut proof = gen_pokos(sample_seed()).unwrap();
+        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         proof.statement.commit_of_seed[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
@@ -294,16 +324,16 @@ mod tests {
 
     #[test]
     fn rejects_wrong_public_key() {
-        let mut proof = gen_pokos(sample_seed()).unwrap();
+        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         let other_seed = [9_u8; ED25519_SEED_LEN];
-        proof.statement.public_key = statement_from_seed(other_seed).public_key;
+        proof.statement.public_key = statement_from_seed(other_seed, CONTEXT).public_key;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
     }
 
     #[test]
     fn rejects_tampered_proof() {
-        let mut proof = gen_pokos(sample_seed()).unwrap();
+        let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         proof.proof.sealed_proof[0] ^= 1;
 
         assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
@@ -311,7 +341,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_serialized_magic() {
-        let proof = gen_pokos(sample_seed()).unwrap();
+        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         let mut encoded = serialize_proof(&proof);
         encoded[0] ^= 1;
 
@@ -323,7 +353,7 @@ mod tests {
 
     #[test]
     fn rejects_trailing_bytes() {
-        let proof = gen_pokos(sample_seed()).unwrap();
+        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         let mut encoded = serialize_proof(&proof);
         encoded.push(0);
 
@@ -339,6 +369,7 @@ mod tests {
         encoded.extend_from_slice(PROOF_FORMAT_MAGIC);
         encoded.extend_from_slice(&[0_u8; SHA512_DIGEST_LEN]);
         encoded.extend_from_slice(&[0_u8; ED25519_PUBLIC_KEY_LEN]);
+        encoded.extend_from_slice(&[0_u8; CONTEXT_LEN]);
         encoded.extend_from_slice(&u64::MAX.to_be_bytes());
 
         assert_eq!(

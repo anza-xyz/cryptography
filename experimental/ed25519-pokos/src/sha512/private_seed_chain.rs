@@ -11,7 +11,7 @@ use super::{
     serialize_seed_chain_proof,
 };
 use crate::{
-    Seed,
+    Context, Seed,
     private_seed_chain::{SegmentKind, segment_block},
 };
 use p3_field::PrimeCharacteristicRing;
@@ -40,7 +40,10 @@ pub(crate) struct SealedPrivateSeedChainProof {
 /// This builds the two padded SHA-512 blocks and the full
 /// Plonky3 trace matrix, scalar multiplication included, but does **not** run the prover.
 /// Call [`prove_private_seed_chain`] to also produce the STARK proof.
-pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBundle {
+pub(crate) fn build_private_seed_chain_bundle(
+    seed: Seed,
+    #[cfg_attr(not(test), allow(unused_variables))] context: Context,
+) -> PrivateSeedChainBundle {
     let blocks = PrivateSeedChainBlocks {
         commit: segment_block(SegmentKind::Commit, seed),
         expand: segment_block(SegmentKind::Expand, seed),
@@ -52,17 +55,22 @@ pub(crate) fn build_private_seed_chain_bundle(seed: Seed) -> PrivateSeedChainBun
         public: PrivateSeedChainPublic {
             commit_of_seed: crate::commit_of_seed(seed),
             public_key: crate::public_key(seed),
+            context,
         },
         air_bundle,
     }
 }
 
-/// Proves the private seed chain for `seed` using [`ProofSettings::active`].
+/// Proves the private seed chain for `seed`, bound to `context`, using
+/// [`ProofSettings::active`].
 ///
 /// Returns a [`SealedPrivateSeedChainProof`] on success, or a string error if
 /// the prover fails or the settings fail policy validation.
-pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedChainProof, String> {
-    prove_private_seed_chain_with_settings(seed, ProofSettings::active())
+pub(crate) fn prove_private_seed_chain(
+    seed: Seed,
+    context: Context,
+) -> Result<SealedPrivateSeedChainProof, String> {
+    prove_private_seed_chain_with_settings(seed, context, ProofSettings::active())
 }
 
 /// Proves the private seed chain for `seed` with explicit `settings`.
@@ -75,11 +83,12 @@ pub(crate) fn prove_private_seed_chain(seed: Seed) -> Result<SealedPrivateSeedCh
 /// proof bytes and the settings.
 pub(crate) fn prove_private_seed_chain_with_settings(
     seed: Seed,
+    context: Context,
     settings: ProofSettings,
 ) -> Result<SealedPrivateSeedChainProof, String> {
-    let bundle = build_private_seed_chain_bundle(seed);
+    let bundle = build_private_seed_chain_bundle(seed, context);
     validate_settings_for_proving(settings)?;
-    let config = setup_config(settings, Blinding::Fresh);
+    let config = setup_config(settings, Blinding::Fresh, &context);
     let proof = prove(
         &config,
         &SeedChainAir::seed_chain(),
@@ -128,7 +137,7 @@ pub(crate) fn verify_private_seed_chain_statement_with_settings(
         return false;
     }
 
-    let config = setup_config(settings, Blinding::Public);
+    let config = setup_config(settings, Blinding::Public, &public.context);
 
     verify(
         &config,
@@ -167,10 +176,24 @@ mod tests {
         [7_u8; 32]
     }
 
+    const CONTEXT: Context = [3_u8; 32];
+
+    #[test]
+    fn statement_verifier_rejects_wrong_context() {
+        let public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
+        let sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
+
+        for byte in [0, 31] {
+            let mut wrong = public;
+            wrong.context[byte] ^= 1;
+            assert!(!verify_private_seed_chain_statement(&sealed, wrong));
+        }
+    }
+
     #[test]
     fn sealed_proof_round_trip_verifies() {
-        let bundle = build_private_seed_chain_bundle(sample_seed());
-        let sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let bundle = build_private_seed_chain_bundle(sample_seed(), CONTEXT);
+        let sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
 
         assert!(verify_private_seed_chain_statement(&sealed, bundle.public));
     }
@@ -179,8 +202,9 @@ mod tests {
     #[ignore = "proving under the default settings needs about 6 GB; run with --ignored"]
     fn default_settings_round_trip() {
         let settings = ProofSettings::default();
-        let public = build_private_seed_chain_bundle(sample_seed()).public;
-        let sealed = prove_private_seed_chain_with_settings(sample_seed(), settings).unwrap();
+        let public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
+        let sealed =
+            prove_private_seed_chain_with_settings(sample_seed(), CONTEXT, settings).unwrap();
 
         assert!(verify_private_seed_chain_statement_with_settings(
             &sealed, public, settings
@@ -189,16 +213,16 @@ mod tests {
 
     #[test]
     fn config_is_zero_knowledge() {
-        let config = setup_config(ProofSettings::default(), Blinding::Fresh);
+        let config = setup_config(ProofSettings::default(), Blinding::Fresh, &CONTEXT);
 
         assert_eq!(config.is_zk(), 1);
     }
 
     #[test]
     fn proofs_of_the_same_seed_are_randomized() {
-        let public = build_private_seed_chain_bundle(sample_seed()).public;
-        let first = prove_private_seed_chain(sample_seed()).unwrap();
-        let second = prove_private_seed_chain(sample_seed()).unwrap();
+        let public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
+        let first = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
+        let second = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
 
         assert_ne!(first.sealed_proof, second.sealed_proof);
         assert!(verify_private_seed_chain_statement(&first, public));
@@ -207,25 +231,25 @@ mod tests {
 
     #[test]
     fn sealed_proof_rejects_tampered_bytes() {
-        let mut sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let mut sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
         sealed.sealed_proof[0] ^= 1;
 
-        let public = build_private_seed_chain_bundle(sample_seed()).public;
+        let public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
         assert!(!verify_private_seed_chain_statement(&sealed, public));
     }
 
     #[test]
     fn statement_verifier_accepts_valid_public_statement() {
-        let bundle = build_private_seed_chain_bundle(sample_seed());
-        let sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let bundle = build_private_seed_chain_bundle(sample_seed(), CONTEXT);
+        let sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
 
         assert!(verify_private_seed_chain_statement(&sealed, bundle.public));
     }
 
     #[test]
     fn statement_verifier_rejects_wrong_commitment() {
-        let mut public = build_private_seed_chain_bundle(sample_seed()).public;
-        let sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let mut public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
+        let sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
         public.commit_of_seed[0] ^= 1;
 
         assert!(!verify_private_seed_chain_statement(&sealed, public));
@@ -233,8 +257,8 @@ mod tests {
 
     #[test]
     fn statement_verifier_rejects_wrong_public_key() {
-        let public = build_private_seed_chain_bundle(sample_seed()).public;
-        let sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
+        let sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
 
         // Any other y, the other parity of x, and the same y left unreduced.
         for (byte, flip) in [(0, 1), (31, 0x80)] {
@@ -246,8 +270,8 @@ mod tests {
 
     #[test]
     fn statement_verifier_rejects_digest_shifted_by_field_modulus() {
-        let public = build_private_seed_chain_bundle(sample_seed()).public;
-        let sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let public = build_private_seed_chain_bundle(sample_seed(), CONTEXT).public;
+        let sealed = prove_private_seed_chain(sample_seed(), CONTEXT).unwrap();
         let modulus = u64::from(p3_koala_bear::KoalaBear::ORDER_U32);
 
         // A word that moves by the field modulus keeps its residue, so only a limb-wise
@@ -264,7 +288,7 @@ mod tests {
 
     #[test]
     fn statement_public_values_match_air_bundle() {
-        let bundle = build_private_seed_chain_bundle(sample_seed());
+        let bundle = build_private_seed_chain_bundle(sample_seed(), CONTEXT);
 
         assert_eq!(
             public_values_from_statement(bundle.public),

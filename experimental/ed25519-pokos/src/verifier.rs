@@ -1,9 +1,9 @@
 //! Verifier-side entry points for the POKOS proof envelope.
 //!
 //! Verification is a single STARK check: [`verify_pokos`] checks the Plonky3 proof
-//! against the public statement `(commit_of_seed, public_key)`.  A valid proof
-//! guarantees that the prover knew a seed that `commit_of_seed` commits to and
-//! from which `public_key` derives.
+//! against the public statement `(commit_of_seed, public_key, context)`.  A valid
+//! proof guarantees that the prover knew a seed that `commit_of_seed` commits to and
+//! from which `public_key` derives, and that it made the proof for `context`.
 
 use crate::sha512::{
     PrivateSeedChainPublic, SealedPrivateSeedChainProof, verify_private_seed_chain_statement,
@@ -14,6 +14,9 @@ use crate::{
 };
 
 /// Verifies a [`SeedChainProofEnvelope`].
+///
+/// The statement, context included, comes from the envelope.  The caller must check that
+/// it holds the public key and the context it expects.
 ///
 /// # Errors
 ///
@@ -27,6 +30,7 @@ pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
         PrivateSeedChainPublic {
             commit_of_seed: proof.statement.commit_of_seed,
             public_key: proof.statement.public_key,
+            context: proof.statement.context,
         },
     );
     if verified {
@@ -43,6 +47,7 @@ pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
 /// [magic: 8]
 /// [commit_of_seed: 64]
 /// [public_key: 32]
+/// [context: 32]
 /// [proof_len: 8] [proof: N]
 /// ```
 ///
@@ -54,6 +59,7 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
     bytes.extend_from_slice(PROOF_FORMAT_MAGIC);
     bytes.extend_from_slice(&proof.statement.commit_of_seed);
     bytes.extend_from_slice(&proof.statement.public_key);
+    bytes.extend_from_slice(&proof.statement.context);
     bytes.extend_from_slice(&(proof.proof.sealed_proof.len() as u64).to_be_bytes());
     bytes.extend_from_slice(&proof.proof.sealed_proof);
     bytes
@@ -64,7 +70,7 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
 /// # Errors
 ///
 /// - [`DeserializeError::InvalidMagic`] if the leading bytes are not
-///   `EPKOS002`.
+///   `EPKOS003`.
 /// - [`DeserializeError::Truncated`] if the byte slice ends before all fields
 ///   have been read, or if a length prefix points past the end of the slice.
 /// - [`DeserializeError::TrailingBytes`] if there are extra bytes after the
@@ -78,6 +84,7 @@ pub fn deserialize_proof(bytes: &[u8]) -> Result<SeedChainProofEnvelope, Deseria
     let statement = SeedChainStatement {
         commit_of_seed: cursor.read_array()?,
         public_key: cursor.read_array()?,
+        context: cursor.read_array()?,
     };
     let proof = SeedChainProofBundle {
         sealed_proof: cursor.read_vec()?,

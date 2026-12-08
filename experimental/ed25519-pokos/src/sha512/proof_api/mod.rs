@@ -1,3 +1,4 @@
+use crate::Context;
 use p3_challenger::{HashChallenger, SerializingChallenger32};
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
@@ -149,9 +150,16 @@ impl ProofSettings {
 ///
 /// Instantiates the hiding FRI/Merkle parameters, the DFT, and the Fiat-Shamir
 /// challenger.  Both prover and verifier must call this with identical
-/// `settings` for the proof to verify; `blinding` only selects where the
+/// `settings` and `context` for the proof to verify; `blinding` only selects where the
 /// zero-knowledge masks come from and does not affect verification.
-pub(crate) fn setup_config(settings: ProofSettings, blinding: Blinding) -> SeedChainStarkConfig {
+///
+/// The transcript starts from `context`, so every challenge depends on it: a proof made
+/// for one context does not verify under another.
+pub(crate) fn setup_config(
+    settings: ProofSettings,
+    blinding: Blinding,
+    context: &Context,
+) -> SeedChainStarkConfig {
     let byte_hash = ByteHash {};
     let field_hash = FieldHash::new(byte_hash);
     let compress = MyCompress::new(byte_hash);
@@ -169,7 +177,9 @@ pub(crate) fn setup_config(settings: ProofSettings, blinding: Blinding) -> SeedC
         NUM_RANDOM_CODEWORDS,
         blinding.rng(1),
     );
-    let challenger = Challenger::from_hasher(settings.rng_seed.to_le_bytes().to_vec(), byte_hash);
+    let mut transcript_seed = settings.rng_seed.to_le_bytes().to_vec();
+    transcript_seed.extend_from_slice(context);
+    let challenger = Challenger::from_hasher(transcript_seed, byte_hash);
     SeedChainStarkConfig::new(pcs, challenger)
 }
 

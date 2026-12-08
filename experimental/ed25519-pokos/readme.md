@@ -8,8 +8,8 @@ The goal is not simply to prove knowledge of an Ed25519 secret key. The seed, or
 
 ## Protocol shape
 
-The public statement is `(commit_of_seed, public_key)`.  The prover holds the
-secret `seed` and proves the following derivation chain in zero knowledge:
+The public statement is `(commit_of_seed, public_key, context)`.  The prover
+holds the secret `seed` and proves the following derivation chain in zero knowledge:
 
 ```
 commit_of_seed = SHA512("ed25519-pokos/commit/v2" || seed)
@@ -28,6 +28,18 @@ the scalar multiplication on the Ed25519 curve.  The statement is end to end:
 the proof itself binds the seed commitment to the public key, and nothing else
 authenticates it.  A verifier supplies the `public_key` it cares about as a
 public input.
+
+## Context binding
+
+A proof is bound to a 32-byte `context`.  The context seeds the Fiat-Shamir
+transcript, so every challenge depends on it, and a proof made for one context
+does not verify under another.  The derivation chain does not use it.
+
+The context says what the proof authorizes.  Without it, anyone who sees a
+proof could replay it for a purpose of their own.  It is a placeholder for now:
+the crate treats the bytes as opaque.  It is meant to hold a hash of the
+post-quantum public key that takes over the account.  A verifier must check
+that the context of a proof is the one it expects.
 
 ## Proving the public key
 
@@ -85,20 +97,23 @@ verifier binary need not link any prover code.
 `serialize_proof` / `deserialize_proof` produce a versioned byte sequence:
 
 ```
-[magic: 8 bytes "EPKOS002"]
+[magic: 8 bytes "EPKOS003"]
 [commit_of_seed: 64 bytes]
 [public_key: 32 bytes]
+[context: 32 bytes]
 [proof_len: 8 bytes big-endian u64] [proof: N bytes]
 ```
 
 ## Usage
 
 ```rust
-use ed25519_pokos::{Seed, gen_pokos, verify_pokos, serialize_proof, deserialize_proof};
+use ed25519_pokos::{Context, Seed, gen_pokos, verify_pokos, serialize_proof, deserialize_proof};
 
 // ── Prover ──────────────────────────────────────────────────────────────────
 let seed: Seed = [7_u8; 32];
-let proof = gen_pokos(seed)?;
+// What the proof authorizes, e.g. a hash of the post-quantum public key.
+let context: Context = [0_u8; 32];
+let proof = gen_pokos(seed, context)?;
 
 // Inspect the public statement without running the verifier:
 println!("commit_of_seed: {:02x?}", proof.statement.commit_of_seed);
@@ -109,7 +124,8 @@ let proof_bytes = serialize_proof(&proof);
 
 // ── Verifier (can run in a separate process / binary) ─────────────────────
 let proof = deserialize_proof(&proof_bytes)?;
-// Check that `proof.statement.public_key` is the key you expect, then:
+// Check that `proof.statement.public_key` and `proof.statement.context` are the
+// ones you expect, then:
 verify_pokos(&proof)?;
 # Ok::<(), String>(())
 ```
@@ -120,11 +136,12 @@ Run the bundled example:
 cargo run --release -p ed25519-pokos --example gen_verify_pokos
 ```
 
-Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
+Sample output (fixed seed `[7u8; 32]`, all-zero context, timings vary by machine):
 
 ```
 commit_of_seed: [96, 63, be, 62, 3a, e4, f6, a4, 8f, 0a, 3a, 35, 78, 1c, f7, 65, b0, 4e, 70, 7b, 20, b1, 39, 29, e7, ad, d0, a5, c4, c4, ed, 8f, d8, b2, bc, 03, be, 77, d2, 30, b5, 11, 0f, 48, 08, 5c, e2, a6, e9, dc, ba, 0b, d7, b0, 72, f6, 4b, 8a, d0, 9c, 8b, a5, af, ac]
 public_key: [ea, 4a, 6c, 63, e2, 9c, 52, 0a, be, f5, 50, 7b, 13, 2e, c5, f9, 95, 47, 76, ae, be, be, 7b, 92, 42, 1e, ea, 69, 14, 46, d2, 2c]
+context: [00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00]
 proving_time_ms: 1817
 verification_time_ms: 71
 air_trace_rows: 1024
