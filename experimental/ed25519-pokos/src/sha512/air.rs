@@ -14,11 +14,13 @@
 //!
 //! ## Public values
 //!
-//! The active PoKOS seed-chain statement exposes 16 public values:
+//! The active PoKOS seed-chain statement exposes [`PUBLIC_VALUE_COUNT`] public values:
 //! the 8 pre-feed-forward words for the commit segment followed by the 8
-//! pre-feed-forward words for the hash-of-sk segment. The verifier reconstructs
-//! each SHA-512 digest externally by adding the standard initial state word-wise
-//! modulo 2⁶⁴, so the AIR does **not** constrain the feed-forward addition.
+//! pre-feed-forward words for the hash-of-sk segment, each as four 16-bit limbs.
+//! A whole 64-bit word does not fit in a field element, so binding the limbs is what
+//! pins every bit of both digests. The verifier reconstructs each SHA-512 digest
+//! externally by adding the standard initial state word-wise modulo 2⁶⁴, so the AIR
+//! does **not** constrain the feed-forward addition.
 //!
 //! ## Preprocessed trace
 //!
@@ -48,11 +50,31 @@ use p3_matrix::dense::RowMajorMatrix;
 
 use super::circuit::Sha512Circuit;
 use super::constants::{INITIAL_STATE, K};
-use super::ops::{bb, big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use super::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
 use super::trace::BlockTrace;
 use columns::*;
 use constraints::*;
 use trace_builder::*;
+
+/// Limbs in one pre-feed-forward SHA-512 state: 8 words of [`LIMBS_PER_WORD`] limbs.
+const DIGEST_LIMBS: usize = 8 * LIMBS_PER_WORD;
+
+/// Public values of the seed-chain statement: the commit state, then the hash-of-sk state.
+pub(crate) const PUBLIC_VALUE_COUNT: usize = 2 * DIGEST_LIMBS;
+
+/// The public values that bind one pre-feed-forward SHA-512 state.
+pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] {
+    let mut values = [KoalaBear::ZERO; DIGEST_LIMBS];
+    for (limbs, word) in values
+        .as_chunks_mut::<LIMBS_PER_WORD>()
+        .0
+        .iter_mut()
+        .zip(state)
+    {
+        *limbs = word_limbs(word);
+    }
+    values
+}
 
 /// The Plonky3 AIR for SHA-512 block compression.
 ///
@@ -115,7 +137,7 @@ impl BaseAir<KoalaBear> for Sha512RoundAir {
     }
 
     fn num_public_values(&self) -> usize {
-        16
+        PUBLIC_VALUE_COUNT
     }
 }
 
@@ -182,16 +204,17 @@ where
             }
         }
 
-        let public: [AB::PublicVar; 16] = core::array::from_fn(|i| builder.public_values()[i]);
-        let commit_final_sel = local_prep[PREP_COMMIT_FINAL_SELECTOR_COL];
-        let hash_final_sel = local_prep[PREP_HASH_FINAL_SELECTOR_COL];
-        for i in 0..8 {
-            builder.assert_zero(
-                commit_final_sel * (public[i].into() - pack_word_from_limbs::<AB>(local, i)),
-            );
-            builder.assert_zero(
-                hash_final_sel * (public[8 + i].into() - pack_word_from_limbs::<AB>(local, i)),
-            );
+        let public: [AB::PublicVar; PUBLIC_VALUE_COUNT] =
+            core::array::from_fn(|i| builder.public_values()[i]);
+        let (commit_public, hash_public) = public.split_at(DIGEST_LIMBS);
+        for (final_sel, digest_public) in [
+            (local_prep[PREP_COMMIT_FINAL_SELECTOR_COL], commit_public),
+            (local_prep[PREP_HASH_FINAL_SELECTOR_COL], hash_public),
+        ] {
+            // The working state `a..h` occupies the first `DIGEST_LIMBS` limb columns.
+            for (i, &value) in digest_public.iter().enumerate() {
+                builder.assert_zero(final_sel * (value.into() - local[LIMB_BASE + i]));
+            }
         }
         let round_sel = local_prep[PREP_ROUND_SELECTOR_COL];
 
@@ -600,7 +623,7 @@ impl Sha512Circuit {
 pub(crate) struct MessageAirBundle {
     pub(crate) main: RowMajorMatrix<KoalaBear>,
     pub(crate) preprocessed: RowMajorMatrix<KoalaBear>,
-    pub(crate) final_public_values: [KoalaBear; 16],
+    pub(crate) final_public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
     pub(crate) degree_bits: usize,
 }
 

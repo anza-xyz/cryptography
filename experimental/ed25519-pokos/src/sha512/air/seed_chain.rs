@@ -11,9 +11,9 @@ use super::{
     PREP_PAYLOAD_WORD1_SELECTOR_COL, PREP_PAYLOAD_WORD2_SELECTOR_COL,
     PREP_PAYLOAD_WORD3_SELECTOR_COL, PREP_ROUND_SELECTOR_COL, PREP_SEGMENT_COMMIT_SELECTOR_COL,
     PREP_SEGMENT_DERIVE_SELECTOR_COL, PREP_SEGMENT_HASH_SELECTOR_COL, PREP_TRANSITION_SELECTOR_COL,
-    PrivateSeedChainBlocks, SHA_ROUNDS_PLUS_INIT, Sha512Circuit, TRACE_ROWS, WORD_A, WORD_K,
-    WORD_W, bb, limb_col, set_private_seed_chain_derive_final_carries,
-    set_private_seed_chain_words,
+    PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, SHA_ROUNDS_PLUS_INIT, Sha512Circuit, TRACE_ROWS,
+    WORD_A, WORD_K, WORD_W, limb_col, set_private_seed_chain_derive_final_carries,
+    set_private_seed_chain_words, state_public_values,
 };
 
 pub(super) fn build_private_seed_chain_air_bundle(
@@ -40,7 +40,8 @@ pub(super) fn build_private_seed_chain_air_bundle(
     let mut main_values = vec![KoalaBear::ZERO; total_rows * AIR_WIDTH];
     let mut prep_values = vec![KoalaBear::ZERO; total_rows * AIR_WIDTH];
 
-    let mut final_public_values = [KoalaBear::ZERO; 16];
+    let mut final_public_values = [KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
+    let (commit_public, hash_public) = final_public_values.split_at_mut(PUBLIC_VALUE_COUNT / 2);
 
     for row in 0..total_rows {
         let dst_base = row * AIR_WIDTH;
@@ -125,10 +126,10 @@ pub(super) fn build_private_seed_chain_air_bundle(
         }
 
         if seg == 0 {
-            final_public_values[..8].copy_from_slice(&trace.round_states[80].map(bb));
+            commit_public.copy_from_slice(&state_public_values(trace.round_states[80]));
         }
         if seg == 2 {
-            final_public_values[8..].copy_from_slice(&trace.round_states[80].map(bb));
+            hash_public.copy_from_slice(&state_public_values(trace.round_states[80]));
         }
     }
 

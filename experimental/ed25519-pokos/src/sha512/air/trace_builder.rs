@@ -11,10 +11,14 @@ use super::columns::{
 };
 use super::columns::{LAG1_BIT_BASE, LAG14_BIT_BASE};
 
+/// The 16-bit limbs of `value` as field elements, least significant first.
+pub(crate) fn word_limbs(value: u64) -> [KoalaBear; LIMBS_PER_WORD] {
+    u64_to_limbs(value).map(KoalaBear::from_u16)
+}
+
 pub(super) fn set_word_limbs(row: &mut [KoalaBear; AIR_WIDTH], word: usize, value: u64) {
-    let limbs = u64_to_limbs(value);
-    for (i, limb) in limbs.into_iter().enumerate() {
-        row[limb_col(word, i)] = KoalaBear::from_u16(limb);
+    for (i, limb) in word_limbs(value).into_iter().enumerate() {
+        row[limb_col(word, i)] = limb;
     }
 }
 

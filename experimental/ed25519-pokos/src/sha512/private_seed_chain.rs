@@ -1,6 +1,9 @@
 use super::{
     INITIAL_STATE, Sha512Circuit, Sha512ProofSettings, Sha512SegmentChainProof, Sha512StarkConfig,
-    air::{MessageAirBundle, PrivateSeedChainBlocks, Sha512RoundAir},
+    air::{
+        MessageAirBundle, PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, Sha512RoundAir,
+        state_public_values,
+    },
     deserialize_segment_chain_proof,
     proof_api::{
         Blinding, meets_minimum_verifier_policy, setup_config, validate_settings_for_proving,
@@ -217,32 +220,21 @@ fn witness_from_seed(seed: Seed) -> PrivateSeedChainWitness {
 
 pub(crate) fn public_values_from_statement(
     public: PrivateSeedChainPublic,
-) -> [p3_koala_bear::KoalaBear; 16] {
-    let mut values = [p3_koala_bear::KoalaBear::ZERO; 16];
-    // The proof exposes the pre-feed-forward SHA-512 round state at row 80, while the public
-    // statement exposes the post-feed-forward digest. Reconstruct the former by subtracting the
-    // standard initial chaining value word-by-word modulo 2^64.
-    for (i, chunk) in public
-        .commit_of_seed
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .take(8)
-        .enumerate()
-    {
-        let digest_word = u64::from_be_bytes(*chunk);
-        values[i] = super::ops::bb(digest_word.wrapping_sub(INITIAL_STATE[i]));
-    }
-    for (i, chunk) in public
-        .hash_of_sk
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .take(8)
-        .enumerate()
-    {
-        let digest_word = u64::from_be_bytes(*chunk);
-        values[8 + i] = super::ops::bb(digest_word.wrapping_sub(INITIAL_STATE[i]));
+) -> [p3_koala_bear::KoalaBear; PUBLIC_VALUE_COUNT] {
+    let mut values = [p3_koala_bear::KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
+    let (commit_values, hash_values) = values.split_at_mut(PUBLIC_VALUE_COUNT / 2);
+    for (digest, digest_values) in [
+        (public.commit_of_seed, commit_values),
+        (public.hash_of_sk, hash_values),
+    ] {
+        // The proof exposes the pre-feed-forward SHA-512 round state at row 80, while the
+        // public statement exposes the post-feed-forward digest. Reconstruct the former by
+        // subtracting the standard initial chaining value word-by-word modulo 2^64.
+        let mut state = [0_u64; 8];
+        for (i, chunk) in digest.as_chunks::<8>().0.iter().enumerate() {
+            state[i] = u64::from_be_bytes(*chunk).wrapping_sub(INITIAL_STATE[i]);
+        }
+        digest_values.copy_from_slice(&state_public_values(state));
     }
     values
 }
@@ -403,6 +395,24 @@ mod tests {
         public.hash_of_sk[0] ^= 1;
 
         assert!(!verify_private_seed_chain_statement(&sealed, public));
+    }
+
+    #[test]
+    fn statement_verifier_rejects_digest_shifted_by_field_modulus() {
+        let public = build_private_seed_chain_bundle(sample_seed()).public;
+        let sealed = prove_private_seed_chain(sample_seed()).unwrap();
+        let modulus = u64::from(p3_koala_bear::KoalaBear::ORDER_U32);
+
+        // A word that moves by the field modulus keeps its residue, so only a limb-wise
+        // binding of the digest tells the two statements apart.
+        for word in 0..8 {
+            let mut shifted = public;
+            let bytes = &mut shifted.commit_of_seed[word * 8..(word + 1) * 8];
+            let value = u64::from_be_bytes((&*bytes).try_into().unwrap());
+            bytes.copy_from_slice(&value.wrapping_add(modulus).to_be_bytes());
+
+            assert!(!verify_private_seed_chain_statement(&sealed, shifted));
+        }
     }
 
     #[test]
