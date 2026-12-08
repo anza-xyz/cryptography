@@ -20,7 +20,7 @@
 //! │  64 bits × {A, B, C, E, F, G} = 384 columns                                         │
 //! │  64 bits × {lag1, lag14} = 128 columns                                              │
 //! ├─ Range-proof bits ──────────────────────────────────────────────────────────────────┤
-//! │  RANGE_SOURCES sources × 16 bits each (D/H/W/K/T1/T2 limbs)                         │
+//! │  RANGE_SOURCES sources × 16 bits each (W/K/T1/T2 limbs)                             │
 //! ├─ Carry bits ────────────────────────────────────────────────────────────────────────┤
 //! │  Minimal-width carry bit decompositions (T1=3 bits, T2/A/E=1 bit, sched=2 bits)     │
 //! ├─ Private payload ───────────────────────────────────────────────────────────────────┤
@@ -151,7 +151,11 @@ pub(super) const BIT_G_BASE: usize = BIT_F_BASE + 64;
 ///
 /// Limbs of `A,B,C,E,F,G` are constrained directly from their 64-bit Boolean
 /// decompositions in the AIR, so they are excluded from this set.
-pub(super) const RANGED_WORDS: [usize; 6] = [WORD_D, WORD_H, WORD_W, WORD_K, WORD_T1, WORD_T2];
+///
+/// `D` and `H` need no range proof either.  On the first row of a segment they are bound
+/// to the initial state, and on every later round row they are copies of the previous
+/// row's `C` and `G`, which that row's Boolean decomposition already keeps in range.
+pub(super) const RANGED_WORDS: [usize; 4] = [WORD_W, WORD_K, WORD_T1, WORD_T2];
 
 /// Number of range-proof sources contributed by word limbs.
 pub(super) const RANGED_WORD_SOURCES: usize = RANGED_WORDS.len() * LIMBS_PER_WORD;
@@ -260,7 +264,7 @@ pub(super) fn lag_limb_col(lag: usize, limb: usize) -> usize {
 
 /// Returns the **column** index of range-proof source `source`.
 ///
-/// Maps logical source indices to selected word limbs (`D/H/W/K/T1/T2`) in the
+/// Maps logical source indices to selected word limbs (`W/K/T1/T2`) in the
 /// concrete column that holds the 16-bit value being range-proved.  Used by the
 /// constraint system to assert `source_col == Σ bit_col[source][k] * 2^k`.
 pub(super) fn range_source_col(source: usize) -> usize {
