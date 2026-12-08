@@ -42,8 +42,8 @@
 //! Everything public that varies by row is a periodic column rather than a committed
 //! trace, so it costs nothing in the proof: the prover and the verifier each evaluate it
 //! from the AIR.  The periodic columns carry:
-//! * The round constant K[i] for each round row.
-//! * W[0..15] for the initial 16 rows, except the four private payload words.
+//! * The round constant `K[i]` for each round row.
+//! * `W[0..15]` for the initial 16 rows, except the four private payload words.
 //! * Selector columns controlling which constraint groups and seed-chain roles are active.
 //! * The table of base-point multiples that the scalar multiplication adds from.
 //!

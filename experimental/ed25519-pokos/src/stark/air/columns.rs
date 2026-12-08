@@ -66,7 +66,7 @@ pub(super) const BIT_B_BASE: usize = BIT_A_BASE + WORD_BITS;
 pub(super) const BIT_E_BASE: usize = BIT_B_BASE + WORD_BITS;
 /// First bit column of working variable `f`, the previous row's `e`.
 pub(super) const BIT_F_BASE: usize = BIT_E_BASE + WORD_BITS;
-/// First bit column of the message schedule word W[i].
+/// First bit column of the message schedule word `W[i]`.
 pub(super) const BIT_W_BASE: usize = BIT_F_BASE + WORD_BITS;
 
 // ─── Limb columns ────────────────────────────────────────────────────────────
