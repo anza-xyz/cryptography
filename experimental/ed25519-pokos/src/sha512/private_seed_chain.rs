@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "proving under the default settings needs about 3 GB; run with --ignored"]
+    #[ignore = "proving under the default settings needs about 1.4 GB; run with --ignored"]
     fn default_settings_round_trip() {
         let settings = Sha512ProofSettings::default();
         let public = build_private_seed_chain_bundle(sample_seed()).public;

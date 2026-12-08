@@ -7,7 +7,7 @@ use super::{
     PERIODIC_COMMIT_FINAL_SELECTOR, PERIODIC_DERIVE_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR,
     PERIODIC_HASH_FINAL_SELECTOR, PERIODIC_K_BASE, PERIODIC_PAYLOAD_WORD0_SELECTOR,
     PERIODIC_ROUND_SELECTOR, PERIODIC_SCHEDULE_SELECTOR, PERIODIC_W_BASE, PERIODIC_WIDTH,
-    PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, ROUNDS, Sha512Circuit, TRACE_ROWS,
+    PUBLIC_VALUE_COUNT, PrivateSeedChainBlocks, ROUNDS, SEGMENT_ROWS, Sha512Circuit,
     state_public_values, word_limbs, write_compression, write_feed_forward_carries, write_payload,
 };
 use crate::private_seed_chain::{
@@ -38,9 +38,9 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
         // The payload words are private and never read from here, so any payload will do.
         let block_words = segment_layout(kind, [0; 32]).block_words;
 
-        for row in 0..TRACE_ROWS {
+        for row in 0..SEGMENT_ROWS {
             let mut set =
-                |col: usize, value: KoalaBear| columns[col][seg * TRACE_ROWS + row] = value;
+                |col: usize, value: KoalaBear| columns[col][seg * SEGMENT_ROWS + row] = value;
             let is_fixed_w = row < FIXED_BLOCK_WORDS && !payload_rows.contains(&row);
 
             if row < ROUNDS {
@@ -117,7 +117,7 @@ pub(super) fn build_private_seed_chain_air_bundle(
     for (seg, (kind, block)) in segments.into_iter().enumerate() {
         let trace = Sha512Circuit::compress_block(&INITIAL_STATE, &block);
         let final_state = trace.round_states[FINAL_ROW];
-        let segment_rows = &mut rows[seg * TRACE_ROWS..(seg + 1) * TRACE_ROWS];
+        let segment_rows = &mut rows[seg * SEGMENT_ROWS..(seg + 1) * SEGMENT_ROWS];
         write_compression(segment_rows, &trace);
 
         match kind {
@@ -150,7 +150,7 @@ fn payload_reload_row() -> usize {
         .iter()
         .position(|kind| *kind == SegmentKind::Derive)
         .expect("the seed chain has a derive segment");
-    derive * TRACE_ROWS + FINAL_ROW + 1
+    derive * SEGMENT_ROWS + FINAL_ROW + 1
 }
 
 fn payload_words(block: [u8; 128]) -> [u64; PAYLOAD_WORDS] {
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn periodic_columns_mark_seed_chain_roles() {
         let columns = build_periodic_columns();
-        let at = |col: usize, seg: usize, row: usize| columns[col][seg * TRACE_ROWS + row];
+        let at = |col: usize, seg: usize, row: usize| columns[col][seg * SEGMENT_ROWS + row];
 
         assert_eq!(columns.len(), PERIODIC_WIDTH);
         assert_eq!(
@@ -197,7 +197,7 @@ mod tests {
 
         for seg in 0..ACTIVE_SEGMENT_COUNT {
             for word in 0..PAYLOAD_WORDS {
-                let row = seg * TRACE_ROWS + PAYLOAD_WORD_START + word;
+                let row = seg * SEGMENT_ROWS + PAYLOAD_WORD_START + word;
                 assert_eq!(columns[PERIODIC_SCHEDULE_SELECTOR][row], KoalaBear::ZERO);
                 assert_eq!(
                     columns[PERIODIC_PAYLOAD_WORD0_SELECTOR + word][row],
@@ -215,12 +215,12 @@ mod tests {
     }
 
     #[test]
-    fn periodic_columns_switch_off_the_padding_segment() {
+    fn periodic_columns_switch_off_the_padding_rows() {
         let columns = build_periodic_columns();
 
         for column in &columns {
             assert!(
-                column[ACTIVE_SEGMENT_COUNT * TRACE_ROWS..]
+                column[ACTIVE_SEGMENT_COUNT * SEGMENT_ROWS..]
                     .iter()
                     .all(|v| *v == KoalaBear::ZERO)
             );
@@ -271,7 +271,7 @@ mod tests {
         for (seg, row) in [(0, PAYLOAD_WORD_START + 1), (1, 20), (2, K.len() - 1)] {
             for col in 0..AIR_WIDTH {
                 let mut main = bundle.main.clone();
-                main.values[(seg * TRACE_ROWS + row) * AIR_WIDTH + col] += KoalaBear::ONE;
+                main.values[(seg * SEGMENT_ROWS + row) * AIR_WIDTH + col] += KoalaBear::ONE;
 
                 assert!(
                     !satisfies_constraints(&main, &bundle.final_public_values),

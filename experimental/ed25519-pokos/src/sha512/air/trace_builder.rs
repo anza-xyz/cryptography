@@ -6,7 +6,7 @@ use p3_koala_bear::KoalaBear;
 use super::columns::{
     AIR_WIDTH, BIT_A_BASE, BIT_B_BASE, BIT_E_BASE, BIT_F_BASE, BIT_W_BASE, CARRY_A_BIT_BASE,
     CARRY_E_BIT_BASE, CARRY_SCHED_BIT_BASE, LIMB_BITS, LIMB_C, LIMB_CH, LIMB_D, LIMB_G, LIMB_H,
-    LIMB_MAJ, LIMBS_PER_WORD, PAYLOAD_WORDS, ROUND_CARRY_BITS, SCHED_CARRY_BITS,
+    LIMB_MAJ, LIMBS_PER_WORD, PAYLOAD_WORDS, ROUND_CARRY_BITS, ROUNDS, SCHED_CARRY_BITS,
     SCHED_STAGE_SMALL_SIGMA0, SCHED_STAGE_SMALL_SIGMA1, SCHED_STAGE_WORD, SCHED_STAGES, WORD_BITS,
     feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
@@ -20,9 +20,6 @@ pub(super) type Row = [KoalaBear; AIR_WIDTH];
 
 /// The limbs of a word, or of an unreduced limb-wise sum of words.
 type Limbs = [u32; LIMBS_PER_WORD];
-
-/// Number of SHA-512 rounds; also the row of a segment that holds the final state.
-pub(super) const ROUNDS: usize = K.len();
 
 /// The 16-bit limbs of `value` as field elements, least significant first.
 pub(crate) fn word_limbs(value: u64) -> [KoalaBear; LIMBS_PER_WORD] {

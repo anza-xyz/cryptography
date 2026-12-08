@@ -4,13 +4,15 @@
 //! ([`constraints`]), and trace-building utilities ([`trace_builder`]) into a single
 //! [`Sha512RoundAir`] that Plonky3 can prove and verify.
 //!
-//! ## Trace layout (`TRACE_ROWS` rows per segment × `AIR_WIDTH` columns)
+//! ## Trace layout (`SEGMENT_ROWS` rows per segment × `AIR_WIDTH` columns)
 //!
-//! | Row range | Role |
-//! |-----------|------|
-//! | 0 – 79    | One SHA-512 compression round per row |
-//! | 80        | Post-round-80 working state (before feed-forward); public values are bound here |
-//! | 81 –      | Padding rows — no selector is set, so nothing is computed |
+//! | Row of a segment | Role |
+//! |------------------|------|
+//! | 0 – 79           | One SHA-512 compression round per row |
+//! | 80               | Post-round-80 working state (before feed-forward); public values are bound here |
+//!
+//! The three segments follow one another without gaps; the rest of the power-of-two trace
+//! is padding, where no selector is set and nothing is computed.
 //!
 //! ## Soundness of the additions
 //!
@@ -345,4 +347,4 @@ pub(crate) struct MessageAirBundle {
     pub(crate) final_public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
 }
 
-pub(crate) use columns::AIR_WIDTH;
+pub(crate) use columns::{AIR_WIDTH, SEGMENT_ROWS};

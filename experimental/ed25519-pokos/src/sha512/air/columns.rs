@@ -32,12 +32,15 @@
 
 // ─── Trace dimensions ────────────────────────────────────────────────────────
 
-/// Number of trace rows given to each segment.
+/// Number of SHA-512 compression rounds.
+pub(super) const ROUNDS: usize = 80;
+
+/// Number of trace rows a segment takes: one per round, then one for the final state.
 ///
-/// Rows 0–79 are the 80 SHA-512 compression rounds.
-/// Row 80 holds the working state after the last round.
-/// Rows 81–127 are padding: no selector is set there, so they carry no computation.
-pub(super) const TRACE_ROWS: usize = 128;
+/// Segments follow one another without gaps.  The rows after the last segment, up to the
+/// power-of-two trace height, are padding: no selector is set there, so they carry no
+/// computation.
+pub(crate) const SEGMENT_ROWS: usize = ROUNDS + 1;
 
 /// Number of bits in a SHA-512 word.
 pub(super) const WORD_BITS: usize = 64;
