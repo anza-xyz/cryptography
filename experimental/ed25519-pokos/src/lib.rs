@@ -65,6 +65,7 @@ pub const CONTEXT_LEN: usize = 32;
 const PROOF_FORMAT_MAGIC: &[u8; 8] = b"EPKOS001";
 
 mod curve;
+mod periodic_export;
 mod prover;
 mod segments;
 mod stark;
@@ -178,6 +179,7 @@ impl fmt::Display for DeserializeError {
 
 impl std::error::Error for DeserializeError {}
 
+pub use periodic_export::export_periodic_columns;
 pub use prover::{commit_of_seed, gen_pokos, public_key, statement_from_seed};
 pub use stark::{TRACE_COLS, TRACE_ROWS};
 pub use verifier::{deserialize_proof, serialize_proof, verify_pokos};

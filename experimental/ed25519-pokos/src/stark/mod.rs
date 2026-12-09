@@ -12,5 +12,6 @@ mod encoding;
 mod proof;
 mod sha512;
 
+pub(crate) use air::seed_chain_periodic_columns;
 pub use air::{TRACE_COLS, TRACE_ROWS};
 pub(crate) use proof::{prove_seed_chain, verify_seed_chain};

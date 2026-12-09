@@ -131,3 +131,8 @@ pub(crate) struct SeedChainTrace {
 }
 
 pub(crate) use seed_chain::build_seed_chain_trace;
+
+/// The periodic columns of the seed-chain AIR.
+pub(crate) fn seed_chain_periodic_columns() -> &'static [Vec<KoalaBear>] {
+    SeedChainAir::seed_chain().periodic
+}
