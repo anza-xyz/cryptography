@@ -49,7 +49,7 @@ macro_rules! libs {
         {
             use solana_slh_dsa::*;
             let n = <$ours>::N;
-            let (sk, vk) = keygen_from_seeds::<$ours>(&vec![1; n], &vec![2; n], &vec![3; n]);
+            let (sk, vk) = keygen_from_seeds::<$ours>(&vec![1; n], &vec![2; n], &vec![3; n]).unwrap();
             let sig = sk.sign_with_randomness(&msg(0), b"", None).unwrap();
             let (sk2, vk2, sig2) = (sk.clone(), vk.clone(), sig.clone());
             $v.push(Lib {

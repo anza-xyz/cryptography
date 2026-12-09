@@ -4,7 +4,7 @@ use std::time::Instant;
 
 fn run<P: ParamSet>(label: &str, iters: usize) {
     let n = P::N;
-    let (sk, _) = keygen_from_seeds::<P>(&vec![1; n], &vec![2; n], &vec![3; n]);
+    let (sk, _) = keygen_from_seeds::<P>(&vec![1; n], &vec![2; n], &vec![3; n]).unwrap();
     print!("{label:<12}");
     for threads in [1, 2, 4, 6, 8, 10, 12, 14, 16] {
         let mut v: Vec<f64> = (0..iters + 3)

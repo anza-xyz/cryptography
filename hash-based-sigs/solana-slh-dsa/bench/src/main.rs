@@ -22,7 +22,7 @@ macro_rules! ours {
         let n = <$P>::N;
         let (s1, s2, s3) = (vec![1u8; n], vec![2u8; n], vec![3u8; n]);
         for (lib, threads) in [("ours", 1usize), ("ours-mt", 0usize)] {
-            let (sk, vk) = keygen_from_seeds::<$P>(&s1, &s2, &s3);
+            let (sk, vk) = keygen_from_seeds::<$P>(&s1, &s2, &s3).unwrap();
             let sig = sk.sign_with_randomness(MSG, b"", None).unwrap();
             assert!(vk.verify(MSG, b"", &sig));
             let (k1, k2, k3) = (s1.clone(), s2.clone(), s3.clone());
@@ -30,7 +30,7 @@ macro_rules! ours {
                 lib,
                 set: $set.to_string(),
                 keygen: Box::new(move || {
-                    black_box(keygen_from_seeds_mt::<$P>(&k1, &k2, &k3, threads));
+                    black_box(keygen_from_seeds_mt::<$P>(&k1, &k2, &k3, threads).unwrap());
                 }),
                 sign: Box::new(move || {
                     black_box(sk.sign_with_randomness_mt(black_box(MSG), b"", None, threads).unwrap());

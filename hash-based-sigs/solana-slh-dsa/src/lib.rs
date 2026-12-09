@@ -77,7 +77,7 @@ fn random(out: &mut [u8]) -> Result<(), Error> {
 pub fn generate<P: ParamSet>() -> Result<(SigningKey<P>, VerifyingKey<P>), Error> {
     let mut seeds = vec![0u8; 3 * P::N];
     random(&mut seeds)?;
-    Ok(keygen_from_seeds(&seeds[..P::N], &seeds[P::N..2 * P::N], &seeds[2 * P::N..]))
+    keygen_from_seeds(&seeds[..P::N], &seeds[P::N..2 * P::N], &seeds[2 * P::N..])
 }
 
 /// Deterministic key generation from `SK.seed`, `SK.prf` and `PK.seed` (each `n` bytes).
@@ -85,7 +85,7 @@ pub fn keygen_from_seeds<P: ParamSet>(
     sk_seed: &[u8],
     sk_prf: &[u8],
     pk_seed: &[u8],
-) -> (SigningKey<P>, VerifyingKey<P>) {
+) -> Result<(SigningKey<P>, VerifyingKey<P>), Error> {
     keygen_from_seeds_mt(sk_seed, sk_prf, pk_seed, 1)
 }
 
@@ -95,9 +95,19 @@ pub fn keygen_from_seeds_mt<P: ParamSet>(
     sk_prf: &[u8],
     pk_seed: &[u8],
     threads: usize,
-) -> (SigningKey<P>, VerifyingKey<P>) {
+) -> Result<(SigningKey<P>, VerifyingKey<P>), Error> {
+    if [sk_seed, sk_prf, pk_seed].iter().any(|s| s.len() != P::N) {
+        return Err(Error::InvalidLength);
+    }
     let (sk, pk) = P::keygen_internal(sk_seed, sk_prf, pk_seed, threads);
-    (SigningKey { bytes: sk, _p: PhantomData }, VerifyingKey { bytes: pk, _p: PhantomData })
+    Ok((SigningKey { bytes: sk, _p: PhantomData }, VerifyingKey { bytes: pk, _p: PhantomData }))
+}
+
+fn check_opt_rand<P: ParamSet>(opt_rand: Option<&[u8]>) -> Result<(), Error> {
+    match opt_rand {
+        Some(r) if r.len() != P::N => Err(Error::InvalidLength),
+        _ => Ok(()),
+    }
 }
 
 fn check_ctx(ctx: &[u8]) -> Result<[u8; 2], Error> {
@@ -148,12 +158,14 @@ impl<P: ParamSet> SigningKey<P> {
         opt_rand: Option<&[u8]>,
         threads: usize,
     ) -> Result<Vec<u8>, Error> {
+        check_opt_rand::<P>(opt_rand)?;
         let hdr = check_ctx(ctx)?;
         Ok(P::sign_internal(&self.bytes, &[&hdr, ctx, msg], opt_rand, threads))
     }
 
     /// `hash_slh_sign`.
     pub fn sign_prehash(&self, msg: &[u8], ctx: &[u8], ph: PreHash, opt_rand: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        check_opt_rand::<P>(opt_rand)?;
         let mut hdr = check_ctx(ctx)?;
         hdr[0] = 1;
         let digest = ph.digest(msg);
@@ -161,8 +173,9 @@ impl<P: ParamSet> SigningKey<P> {
     }
 
     /// `slh_sign_internal` on a caller-assembled `M'`.
-    pub fn sign_internal(&self, m_prime: &[u8], opt_rand: Option<&[u8]>) -> Vec<u8> {
-        P::sign_internal(&self.bytes, &[m_prime], opt_rand, 1)
+    pub fn sign_internal(&self, m_prime: &[u8], opt_rand: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        check_opt_rand::<P>(opt_rand)?;
+        Ok(P::sign_internal(&self.bytes, &[m_prime], opt_rand, 1))
     }
 }
 
@@ -240,9 +253,18 @@ mod tests {
     }
 
     #[test]
+    fn wrong_lengths_are_errors() {
+        use crate::*;
+        assert!(keygen_from_seeds::<Sha2_128f>(&[1; 15], &[2; 16], &[3; 16]).err() == Some(Error::InvalidLength));
+        let (sk, _) = keygen_from_seeds::<Sha2_128f>(&[1; 16], &[2; 16], &[3; 16]).unwrap();
+        assert_eq!(sk.sign_with_randomness(b"m", b"", Some(&[0; 17])), Err(Error::InvalidLength));
+        assert_eq!(sk.sign_internal(b"m", Some(&[])), Err(Error::InvalidLength));
+    }
+
+    #[test]
     fn batch_verify_flags_bad_signatures() {
         use crate::*;
-        let (sk, vk) = keygen_from_seeds::<Sha2_128f>(&[1; 16], &[2; 16], &[3; 16]);
+        let (sk, vk) = keygen_from_seeds::<Sha2_128f>(&[1; 16], &[2; 16], &[3; 16]).unwrap();
         let good = sk.sign_with_randomness(b"m", b"", None).unwrap();
         let mut bad = good.clone();
         bad[100] ^= 1;
@@ -257,8 +279,8 @@ mod tests {
     fn threads_agree<P: crate::ParamSet>() {
         use crate::*;
         let n = P::N;
-        let (sk, vk) = keygen_from_seeds::<P>(&vec![7; n], &vec![8; n], &vec![9; n]);
-        let (_, vk_mt) = keygen_from_seeds_mt::<P>(&vec![7; n], &vec![8; n], &vec![9; n], 0);
+        let (sk, vk) = keygen_from_seeds::<P>(&vec![7; n], &vec![8; n], &vec![9; n]).unwrap();
+        let (_, vk_mt) = keygen_from_seeds_mt::<P>(&vec![7; n], &vec![8; n], &vec![9; n], 0).unwrap();
         assert_eq!(vk.as_bytes(), vk_mt.as_bytes(), "{}", P::NAME);
         let rnd = vec![5u8; n];
         let want = sk.sign_with_randomness(b"threads", b"ctx", Some(&rnd)).unwrap();
@@ -285,7 +307,8 @@ mod tests {
         use crate::*;
         let n = P::N;
         let work = |seed: u8, msg: &[u8], rnd: Option<&[u8]>| {
-            let (sk, _) = keygen_from_seeds::<P>(&vec![seed; n], &vec![seed ^ 0x55; n], &vec![seed.wrapping_add(9); n]);
+            let (sk, _) =
+                keygen_from_seeds::<P>(&vec![seed; n], &vec![seed ^ 0x55; n], &vec![seed.wrapping_add(9); n]).unwrap();
             crate::hash::WORK.with(|w| w.set(0));
             sk.sign_with_randomness(msg, b"", rnd).unwrap();
             crate::hash::WORK.with(|w| w.get())

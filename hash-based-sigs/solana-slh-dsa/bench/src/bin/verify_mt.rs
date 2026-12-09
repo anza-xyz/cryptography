@@ -4,7 +4,7 @@ use std::time::Instant;
 
 fn run<P: ParamSet + Sync>(label: &str) {
     let n = P::N;
-    let (sk, vk) = keygen_from_seeds::<P>(&vec![1; n], &vec![2; n], &vec![3; n]);
+    let (sk, vk) = keygen_from_seeds::<P>(&vec![1; n], &vec![2; n], &vec![3; n]).unwrap();
     let msgs: Vec<Vec<u8>> = (0..512u32).map(|i| i.to_le_bytes().repeat(8)).collect();
     let sigs: Vec<Vec<u8>> = msgs.iter().map(|m| sk.sign_with_randomness_mt(m, b"", None, 0).unwrap()).collect();
     let reqs: Vec<VerifyRequest<P>> =

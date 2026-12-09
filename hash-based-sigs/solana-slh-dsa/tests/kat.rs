@@ -105,7 +105,7 @@ fn keygen() {
         for (t, e) in g["tests"].as_array().unwrap().iter().zip(exp) {
             assert_eq!(t["tcId"], e["tcId"]);
             dispatch!(name, P => {
-                let (sk, pk) = keygen_from_seeds::<P>(&hx(t, "skSeed"), &hx(t, "skPrf"), &hx(t, "pkSeed"));
+                let (sk, pk) = keygen_from_seeds::<P>(&hx(t, "skSeed"), &hx(t, "skPrf"), &hx(t, "pkSeed")).unwrap();
                 assert_eq!(sk.as_bytes(), hx(e, "sk"), "{name} tc {}", t["tcId"]);
                 assert_eq!(pk.as_bytes(), hx(e, "pk"), "{name} tc {}", t["tcId"]);
             });
@@ -133,7 +133,7 @@ fn siggen() {
             dispatch!(name, P => {
                 let sk = SigningKey::<P>::from_bytes(&sk).unwrap();
                 let sig = if internal {
-                    sk.sign_internal(&msg, rnd)
+                    sk.sign_internal(&msg, rnd).unwrap()
                 } else if prehash {
                     sk.sign_prehash(&msg, &hx(t, "context"), ph(g, t), rnd).unwrap()
                 } else {
