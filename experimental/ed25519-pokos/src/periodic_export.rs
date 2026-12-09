@@ -55,3 +55,72 @@ pub fn export_periodic_columns() -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use ed25519_pokos_air::scalar_mul::{
+        FIRST_ROW, NIBBLES, PERIODIC_TABLE_Q_BASE, PERIODIC_WIDTH, PHASE_T, PHASE_X_IN, PHASE_Y_IN,
+        STEP_ROWS, step_window, table_col,
+    };
+    use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT, WINDOW_ENTRIES};
+    use p3_field::PrimeCharacteristicRing;
+    use p3_koala_bear::KoalaBear;
+
+    use super::*;
+
+    /// Bytes of one table point in the export: `x`, `y` and `d·x·y`.
+    const POINT_LEN: usize = 3 * FIELD_BYTES;
+
+    /// Rebuilds the periodic columns from the export, the way a verifier lays them out.
+    fn decode(bytes: &[u8]) -> Vec<Vec<KoalaBear>> {
+        let mut columns = vec![vec![KoalaBear::ZERO; TRACE_ROWS]; PERIODIC_WIDTH];
+        let count = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let (sparse, table) = bytes[4..].split_at(count * 8);
+        for entry in sparse.chunks_exact(8) {
+            let col = u16::from_le_bytes([entry[0], entry[1]]) as usize;
+            let row = u16::from_le_bytes([entry[2], entry[3]]) as usize;
+            let value = u32::from_le_bytes(entry[4..8].try_into().unwrap());
+            columns[col][row] = KoalaBear::new(value);
+        }
+        for step in 0..WINDOW_COUNT {
+            let first_row = FIRST_ROW + step * STEP_ROWS;
+            for entry in 0..WINDOW_ENTRIES {
+                let at = (step_window(step) * WINDOW_ENTRIES + entry) * POINT_LEN;
+                let nibbles = |field: usize| -> Vec<KoalaBear> {
+                    let from = at + FIELD_BYTES * field;
+                    let field_bytes = &table[from..from + FIELD_BYTES];
+                    (0..NIBBLES)
+                        .map(|k| {
+                            KoalaBear::from_u32(u32::from(
+                                (field_bytes[k / 2] >> (4 * (k % 2))) & 0xf,
+                            ))
+                        })
+                        .collect()
+                };
+                let (x, y, dxy) = (nibbles(0), nibbles(1), nibbles(2));
+                for (phase, base, constant) in [
+                    (PHASE_T, PERIODIC_TABLE_P_BASE, &dxy),
+                    (PHASE_X_IN, PERIODIC_TABLE_P_BASE, &y),
+                    (PHASE_X_IN, PERIODIC_TABLE_Q_BASE, &x),
+                    (PHASE_Y_IN, PERIODIC_TABLE_P_BASE, &x),
+                    (PHASE_Y_IN, PERIODIC_TABLE_Q_BASE, &y),
+                ] {
+                    for (k, &value) in constant.iter().enumerate() {
+                        columns[table_col(base, entry, k)][first_row + phase] = value;
+                    }
+                }
+            }
+        }
+        columns
+    }
+
+    #[test]
+    fn the_export_rebuilds_the_periodic_columns_of_the_prover() {
+        let rebuilt = decode(&export_periodic_columns());
+        let real = seed_chain_periodic_columns();
+        assert_eq!(rebuilt.len(), real.len());
+        for (col, (a, b)) in rebuilt.iter().zip(real).enumerate() {
+            assert_eq!(a, b, "periodic column {col} differs");
+        }
+    }
+}
