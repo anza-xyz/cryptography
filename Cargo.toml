@@ -3,6 +3,8 @@ members = [
     "curve25519/curve25519-cuda",
     "curve25519/solana-ed25519",
     "experimental/ed25519-pokos",
+    "hash-based-sigs/solana-slh-dsa",
+    "hash-based-sigs/solana-slh-dsa/bench",
     "secp256r1",
     "syscall/bls12-381-syscall",
     "syscall/bn254-syscall",
