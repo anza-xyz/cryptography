@@ -136,6 +136,20 @@ impl Backend512 {
         }
     }
 
+    fn compress_batch(self, init: &[u64; 8], blocks: &[[u8; 128]], out: &mut [[u64; 8]]) {
+        // SAFETY: `supported()` was checked before this backend was selected.
+        match self {
+            Backend512::Portable => {
+                for (b, o) in blocks.iter().zip(out.iter_mut()) {
+                    *o = *init;
+                    portable::compress512(o, b);
+                }
+            }
+            #[cfg(target_arch = "aarch64")]
+            Backend512::ArmSha512 => unsafe { aarch64::compress512_batch(init, blocks, out) },
+        }
+    }
+
     /// Cross-checks the backend against the portable implementation.
     fn self_test(self) -> bool {
         let init: [u64; 8] = core::array::from_fn(|i| 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(i as u64 + 1));
@@ -143,7 +157,16 @@ impl Backend512 {
         let (mut got, mut want) = (init, init);
         self.compress(&mut got, &data);
         portable::compress512(&mut want, &data);
-        got == want
+        let blocks: Vec<[u8; 128]> =
+            (0..7u8).map(|c| core::array::from_fn(|i| (i as u8).wrapping_mul(29).wrapping_add(c))).collect();
+        let mut batch = vec![[0u64; 8]; blocks.len()];
+        self.compress_batch(&init, &blocks, &mut batch);
+        let batch_ok = blocks.iter().zip(&batch).all(|(b, g)| {
+            let mut want = init;
+            portable::compress512(&mut want, b);
+            want == *g
+        });
+        got == want && batch_ok
     }
 }
 
@@ -175,10 +198,8 @@ pub fn compress256_batch(init: &[u32; 8], blocks: &[[u8; 64]], out: &mut [[u32; 
 /// Applies one SHA-512 compression to every block, each starting from the same `init` state.
 pub fn compress512_batch(init: &[u64; 8], blocks: &[[u8; 128]], out: &mut [[u64; 8]]) {
     debug_assert_eq!(blocks.len(), out.len());
-    for (b, o) in blocks.iter().zip(out.iter_mut()) {
-        *o = *init;
-        compress512(o, b);
-    }
+    crate::hash::tally(blocks.len());
+    backend512().compress_batch(init, blocks, out);
 }
 
 macro_rules! sha_impl {
@@ -352,6 +373,21 @@ mod tests {
         h.update(b"abc");
         h.finalize_into(&mut out);
         assert_eq!(&hex::encode(out)[..32], "ddaf35a193617abacc417349ae204131");
+    }
+
+    #[test]
+    fn batch512_matches_portable() {
+        for count in 1..9u64 {
+            let blocks: Vec<[u8; 128]> = (0..count).map(|i| pseudo(128, i).try_into().unwrap()).collect();
+            let init: [u64; 8] = core::array::from_fn(|i| 0x9e3779b97f4a7c15u64.wrapping_mul(i as u64 + 1));
+            let mut got = vec![[0u64; 8]; blocks.len()];
+            compress512_batch(&init, &blocks, &mut got);
+            for (b, g) in blocks.iter().zip(&got) {
+                let mut want = init;
+                portable::compress512(&mut want, b);
+                assert_eq!(&want, g, "batch of {count}");
+            }
+        }
     }
 
     #[test]

@@ -69,57 +69,81 @@ pub fn available512() -> bool {
     std::arch::is_aarch64_feature_detected!("sha3")
 }
 
-/// One double round on the state quartet (`ab`, `cd`, `ef`, `gh` as register pairs); the four
-/// register arguments rotate by one position every double round.
+/// One double round of lane `$l` on the state quartet (`ab`, `cd`, `ef`, `gh` are per-lane register
+/// arrays); the four array arguments rotate by one position every double round.
 macro_rules! double_round {
-    ($w:expr, $k:expr, $a:ident, $b:ident, $c:ident, $d:ident) => {{
+    ($w:expr, $k:expr, $l:expr, $a:ident, $b:ident, $c:ident, $d:ident) => {{
         let wk = vaddq_u64($w, vld1q_u64(K512.as_ptr().add($k)));
-        let sum = vaddq_u64(vextq_u64(wk, wk, 1), $d);
-        let im = vsha512hq_u64(sum, vextq_u64($c, $d, 1), vextq_u64($b, $c, 1));
-        $d = vsha512h2q_u64(im, $b, $a);
-        $b = vaddq_u64($b, im);
+        let sum = vaddq_u64(vextq_u64(wk, wk, 1), $d[$l]);
+        let im = vsha512hq_u64(sum, vextq_u64($c[$l], $d[$l], 1), vextq_u64($b[$l], $c[$l], 1));
+        $d[$l] = vsha512h2q_u64(im, $b[$l], $a[$l]);
+        $b[$l] = vaddq_u64($b[$l], im);
     }};
+}
+
+/// Compresses `L` independent blocks, all starting from `init`, interleaved to hide the latency of
+/// the (long dependency chain) SHA-512 instructions.
+#[inline(always)]
+unsafe fn compress512_lanes<const L: usize>(init: &[u64; 8], blocks: [*const u8; L], out: [*mut u64; L]) {
+    let i0 = [vld1q_u64(init.as_ptr()), vld1q_u64(init.as_ptr().add(2))];
+    let i1 = [vld1q_u64(init.as_ptr().add(4)), vld1q_u64(init.as_ptr().add(6))];
+    let (mut ab, mut cd, mut ef, mut gh) = ([i0[0]; L], [i0[1]; L], [i1[0]; L], [i1[1]; L]);
+    let mut s = [[vdupq_n_u64(0); 8]; L];
+    for l in 0..L {
+        for j in 0..8 {
+            s[l][j] = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(blocks[l].add(16 * j))));
+        }
+    }
+    for t in 0..5 {
+        for j in 0..8 {
+            for l in 0..L {
+                if t > 0 {
+                    // W[16t + 2j ..] from the previous 16 words, in place.
+                    s[l][j] = vsha512su1q_u64(
+                        vsha512su0q_u64(s[l][j], s[l][(j + 1) % 8]),
+                        s[l][(j + 7) % 8],
+                        vextq_u64(s[l][(j + 4) % 8], s[l][(j + 5) % 8], 1),
+                    );
+                }
+                let k = 16 * t + 2 * j;
+                match j % 4 {
+                    0 => double_round!(s[l][j], k, l, ab, cd, ef, gh),
+                    1 => double_round!(s[l][j], k, l, gh, ab, cd, ef),
+                    2 => double_round!(s[l][j], k, l, ef, gh, ab, cd),
+                    _ => double_round!(s[l][j], k, l, cd, ef, gh, ab),
+                }
+            }
+        }
+    }
+    for l in 0..L {
+        vst1q_u64(out[l], vaddq_u64(ab[l], i0[0]));
+        vst1q_u64(out[l].add(2), vaddq_u64(cd[l], i0[1]));
+        vst1q_u64(out[l].add(4), vaddq_u64(ef[l], i1[0]));
+        vst1q_u64(out[l].add(6), vaddq_u64(gh[l], i1[1]));
+    }
 }
 
 /// Safety: caller must have checked [`available512`].
 #[target_feature(enable = "sha3,neon")]
 pub unsafe fn compress512(state: &mut [u64; 8], blocks: &[u8]) {
-    let mut ab = vld1q_u64(state.as_ptr());
-    let mut cd = vld1q_u64(state.as_ptr().add(2));
-    let mut ef = vld1q_u64(state.as_ptr().add(4));
-    let mut gh = vld1q_u64(state.as_ptr().add(6));
     for block in blocks.chunks_exact(128) {
-        let (ab0, cd0, ef0, gh0) = (ab, cd, ef, gh);
-        let mut s = [vdupq_n_u64(0); 8];
-        for (j, w) in s.iter_mut().enumerate() {
-            *w = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(block.as_ptr().add(16 * j))));
-        }
-        for t in 0..5 {
-            for j in 0..8 {
-                if t > 0 {
-                    // W[16t + 2j ..] from the previous 16 words, in place.
-                    s[j] = vsha512su1q_u64(
-                        vsha512su0q_u64(s[j], s[(j + 1) % 8]),
-                        s[(j + 7) % 8],
-                        vextq_u64(s[(j + 4) % 8], s[(j + 5) % 8], 1),
-                    );
-                }
-                let k = 16 * t + 2 * j;
-                match j % 4 {
-                    0 => double_round!(s[j], k, ab, cd, ef, gh),
-                    1 => double_round!(s[j], k, gh, ab, cd, ef),
-                    2 => double_round!(s[j], k, ef, gh, ab, cd),
-                    _ => double_round!(s[j], k, cd, ef, gh, ab),
-                }
-            }
-        }
-        ab = vaddq_u64(ab, ab0);
-        cd = vaddq_u64(cd, cd0);
-        ef = vaddq_u64(ef, ef0);
-        gh = vaddq_u64(gh, gh0);
+        let init = *state;
+        compress512_lanes::<1>(&init, [block.as_ptr()], [state.as_mut_ptr()]);
     }
-    vst1q_u64(state.as_mut_ptr(), ab);
-    vst1q_u64(state.as_mut_ptr().add(2), cd);
-    vst1q_u64(state.as_mut_ptr().add(4), ef);
-    vst1q_u64(state.as_mut_ptr().add(6), gh);
+}
+
+/// Number of blocks hashed side by side by [`compress512_batch`].
+const LANES512: usize = 2;
+
+/// Safety: caller must have checked [`available512`].
+#[target_feature(enable = "sha3,neon")]
+pub unsafe fn compress512_batch(init: &[u64; 8], blocks: &[[u8; 128]], out: &mut [[u64; 8]]) {
+    let mut bs = blocks.chunks_exact(LANES512);
+    let mut os = out.chunks_exact_mut(LANES512);
+    for (b, o) in (&mut bs).zip(&mut os) {
+        compress512_lanes::<LANES512>(init, [b[0].as_ptr(), b[1].as_ptr()], [o[0].as_mut_ptr(), o[1].as_mut_ptr()]);
+    }
+    for (b, o) in bs.remainder().iter().zip(os.into_remainder()) {
+        compress512_lanes::<1>(init, [b.as_ptr()], [o.as_mut_ptr()]);
+    }
 }
