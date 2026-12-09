@@ -66,6 +66,8 @@ impl<const N: usize> Hasher<N> for Shake<N> {
             for (d, s) in d.iter_mut().zip(st.iter()) {
                 *d = squeeze(s);
             }
+            // The states hold secret chain values and `FORS` leaves.
+            crate::secret::wipe_nodes(&mut st);
         }
     }
 

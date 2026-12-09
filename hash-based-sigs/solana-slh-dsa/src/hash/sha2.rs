@@ -63,6 +63,8 @@ impl<const N: usize> Sha2<N> {
         for (o, s) in out.iter_mut().zip(st.iter()) {
             *o = words256(s);
         }
+        // The outputs of `PRF` and of `F` on secret chain values.
+        crate::secret::wipe_nodes(&mut st);
     }
 }
 
@@ -99,6 +101,8 @@ impl<const N: usize> Hasher<N> for Sha2<N> {
                 *b = block256(a, &[d]);
             }
             self.hash256_blocks(&blocks[..a.len()], d);
+            // The blocks hold secret chain values and `FORS` leaves.
+            crate::secret::wipe_nodes(&mut blocks);
         }
     }
 
