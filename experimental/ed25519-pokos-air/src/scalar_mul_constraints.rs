@@ -99,7 +99,7 @@ const PIECE_PLAN: [(usize, usize, bool); 11] = [
 /// The groups of one chunk of a product entry.
 const GROUP_CHUNK: usize = ACC_GROUPS.div_ceil(GROUP_CHUNKS);
 /// The pieces a product entry is cut into.
-const GROUP_CHUNKS: usize = 4;
+const GROUP_CHUNKS: usize = 2;
 
 /// The number of pieces of the next-accumulator constraints.
 const ACCUMULATOR_PIECES: usize = {
