@@ -2124,6 +2124,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-xmss"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "digest 0.11.3",
+ "hex-literal",
+ "proptest",
+ "sha2 0.11.1",
+ "zeroize",
+]
+
+[[package]]
 name = "spin"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
