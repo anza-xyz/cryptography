@@ -27,19 +27,19 @@
 //! # Quick start
 //!
 //! ```rust,ignore
-//! use ed25519_pokos::{Context, Seed, gen_pokos, verify_pokos, serialize_proof, deserialize_proof};
+//! use ed25519_pokos::{Context, Seed, gen_pokos, public_key, verify_pokos, serialize_proof, deserialize_proof};
 //!
 //! let seed: Seed = [7_u8; 32];
 //! let context: Context = [0_u8; 32];
+//! let public_key = public_key(seed); // in practice, known to the verifier already
 //!
 //! // Prover side
 //! let proof = gen_pokos(seed, context)?;
 //! let bytes = serialize_proof(&proof);
 //!
-//! // Verifier side
+//! // Verifier side: `public_key` is the Ed25519 key the verifier cares about.
 //! let proof = deserialize_proof(&bytes)?;
-//! assert_eq!(proof.statement.context, context);
-//! verify_pokos(&proof)?;
+//! verify_pokos(&proof, &public_key, &context)?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -106,7 +106,8 @@ pub struct SeedChainStatement {
 /// A complete, self-contained proof envelope for the POKOS statement: the public
 /// statement and the STARK proof that it derives from some hidden seed.
 ///
-/// Use [`gen_pokos`] to produce an envelope and [`verify_pokos`] to check it.
+/// Use [`gen_pokos`] to produce an envelope and [`verify_pokos`] to check it against the
+/// public key and context the verifier expects.
 /// For wire transport, see [`serialize_proof`] and [`deserialize_proof`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeedChainProofEnvelope {
@@ -143,12 +144,18 @@ impl std::error::Error for ProveError {}
 pub enum VerifyError {
     /// The STARK proof is invalid or does not match the public statement.
     InvalidProof,
+    /// The envelope holds a public key other than the expected one.
+    PublicKeyMismatch,
+    /// The envelope is bound to a context other than the expected one.
+    ContextMismatch,
 }
 
 impl fmt::Display for VerifyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidProof => f.write_str("the proof does not verify for the statement"),
+            Self::PublicKeyMismatch => f.write_str("the proof is for a different public key"),
+            Self::ContextMismatch => f.write_str("the proof is bound to a different context"),
         }
     }
 }
@@ -192,19 +199,42 @@ mod tests {
 
     const CONTEXT: Context = [3_u8; CONTEXT_LEN];
 
+    /// Verifies an envelope against the statement it carries.
+    fn verify_own(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
+        verify_pokos(proof, &proof.statement.public_key, &proof.statement.context)
+    }
+
     #[test]
     fn rejects_wrong_context() {
         let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         proof.statement.context[0] ^= 1;
 
-        assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
+        assert_eq!(verify_own(&proof), Err(VerifyError::InvalidProof));
+    }
+
+    #[test]
+    fn verify_for_checks_the_expected_key_and_context() {
+        let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
+        let key = public_key(sample_seed());
+        let other_key = public_key([9_u8; ED25519_SEED_LEN]);
+        let other_context = [4_u8; CONTEXT_LEN];
+
+        assert_eq!(verify_pokos(&proof, &key, &CONTEXT), Ok(()));
+        assert_eq!(
+            verify_pokos(&proof, &other_key, &CONTEXT),
+            Err(VerifyError::PublicKeyMismatch)
+        );
+        assert_eq!(
+            verify_pokos(&proof, &key, &other_context),
+            Err(VerifyError::ContextMismatch)
+        );
     }
 
     #[test]
     fn round_trip_proof_verifies() {
         let proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
 
-        assert_eq!(verify_pokos(&proof), Ok(()));
+        assert_eq!(verify_own(&proof), Ok(()));
     }
 
     #[test]
@@ -214,7 +244,7 @@ mod tests {
         let decoded = deserialize_proof(&encoded).unwrap();
 
         assert_eq!(decoded, proof);
-        assert_eq!(verify_pokos(&decoded), Ok(()));
+        assert_eq!(verify_own(&decoded), Ok(()));
     }
 
     #[test]
@@ -234,7 +264,7 @@ mod tests {
         let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         proof.statement.commit_of_seed[0] ^= 1;
 
-        assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
+        assert_eq!(verify_own(&proof), Err(VerifyError::InvalidProof));
     }
 
     #[test]
@@ -243,7 +273,7 @@ mod tests {
         let other_seed = [9_u8; ED25519_SEED_LEN];
         proof.statement.public_key = statement_from_seed(other_seed, CONTEXT).public_key;
 
-        assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
+        assert_eq!(verify_own(&proof), Err(VerifyError::InvalidProof));
     }
 
     #[test]
@@ -251,7 +281,7 @@ mod tests {
         let mut proof = gen_pokos(sample_seed(), CONTEXT).unwrap();
         proof.proof[0] ^= 1;
 
-        assert_eq!(verify_pokos(&proof), Err(VerifyError::InvalidProof));
+        assert_eq!(verify_own(&proof), Err(VerifyError::InvalidProof));
     }
 
     #[test]
