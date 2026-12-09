@@ -203,6 +203,14 @@ macro_rules! sha_impl {
             }
         }
 
+        impl Drop for $name {
+            fn drop(&mut self) {
+                // HMAC absorbs `key ^ ipad/opad`, so the state and buffer can depend on `SK.prf`.
+                crate::secret::wipe(&mut self.state);
+                crate::secret::wipe(&mut self.buf);
+            }
+        }
+
         impl Digest for $name {
             const BLOCK: usize = $block;
             const OUT: usize = $out;
