@@ -5,7 +5,7 @@
 ///
 /// Every segment of the seed chain hashes a single block, so each one starts from this
 /// state.
-pub(crate) const INITIAL_STATE: [u64; 8] = [
+pub const INITIAL_STATE: [u64; 8] = [
     0x6a09e667f3bcc908,
     0xbb67ae8584caa73b,
     0x3c6ef372fe94f82b,
@@ -23,7 +23,7 @@ pub(crate) const INITIAL_STATE: [u64; 8] = [
 ///
 /// Each constant is consumed by one compression round: round `i` uses `K[i]` when
 /// computing `T1 = h + Σ1(e) + Ch(e,f,g) + K[i] + W[i]`.
-pub(crate) const K: [u64; 80] = [
+pub const K: [u64; 80] = [
     0x428a2f98d728ae22,
     0x7137449123ef65cd,
     0xb5c0fbcfec4d3b2f,

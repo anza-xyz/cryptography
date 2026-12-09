@@ -8,6 +8,7 @@ homepage = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
+ed25519-pokos-air = { path = "../ed25519-pokos-air" }
 num-bigint.workspace = true
 solana-ed25519.workspace = true
 p3-air = "=0.9.0-rc.2"

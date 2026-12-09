@@ -1,16 +1,11 @@
 //! Proves and verifies the seed chain with Plonky3.
 
 use super::{
-    air::{
-        DIGEST_LIMBS, PUBLIC_VALUE_COUNT, SeedChainAir, build_seed_chain_trace, public_key_values,
-        state_public_values,
-    },
+    air::{PUBLIC_VALUE_COUNT, SeedChainAir, build_seed_chain_trace},
     config::{Blinding, ProofSettings, meets_minimum_verifier_policy, setup_config},
     encoding::{deserialize_seed_chain_proof, serialize_seed_chain_proof},
-    sha512::INITIAL_STATE,
 };
 use crate::{Context, ProveError, Seed, SeedChainStatement};
-use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_uni_stark::{prove, verify};
 
@@ -89,25 +84,10 @@ pub(crate) fn verify_seed_chain_with_settings(
 pub(crate) fn public_values_from_statement(
     statement: &SeedChainStatement,
 ) -> [KoalaBear; PUBLIC_VALUE_COUNT] {
-    // The proof exposes the pre-feed-forward SHA-512 round state at row 80, while the
-    // public statement exposes the post-feed-forward digest. Reconstruct the former by
-    // subtracting the standard initial chaining value word-by-word modulo 2^64.
-    let mut state = [0_u64; 8];
-    for (i, chunk) in statement
-        .commit_of_seed
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .enumerate()
-    {
-        state[i] = u64::from_be_bytes(*chunk).wrapping_sub(INITIAL_STATE[i]);
-    }
-
-    let mut values = [KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
-    let (commit_values, key_values) = values.split_at_mut(DIGEST_LIMBS);
-    commit_values.copy_from_slice(&state_public_values(state));
-    key_values.copy_from_slice(&public_key_values(&statement.public_key));
-    values
+    ed25519_pokos_air::public_values_from_statement(
+        &statement.commit_of_seed,
+        &statement.public_key,
+    )
 }
 
 #[cfg(test)]

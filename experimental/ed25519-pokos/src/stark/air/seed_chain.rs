@@ -2,16 +2,22 @@ use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
 
-use super::scalar_mul::{self, FIRST_ROW, PERIODIC_WIDTH, SCALAR_MUL_ROWS};
-use super::scalar_mul_trace::write_scalar_mul;
-use super::{
-    AIR_WIDTH, DIGEST_LIMBS, INITIAL_STATE, K, PAYLOAD_WORDS, PERIODIC_BLOCK_START_SELECTOR,
-    PERIODIC_COMMIT_FINAL_SELECTOR, PERIODIC_EXPAND_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR,
-    PERIODIC_K_BASE, PERIODIC_PAYLOAD_WORD0_SELECTOR, PERIODIC_ROUND_SELECTOR,
-    PERIODIC_SCHEDULE_SELECTOR, PERIODIC_SHA_ROW_SELECTOR, PERIODIC_W_BASE, PUBLIC_VALUE_COUNT,
-    ROUNDS, SEGMENT_ROWS, SeedChainTrace, TRACE_ROWS, state_public_values, word_limbs,
-    write_compression, write_feed_forward_carries, write_payload,
+use ed25519_pokos_air::columns::{
+    AIR_WIDTH, PAYLOAD_WORDS, PERIODIC_BLOCK_START_SELECTOR, PERIODIC_COMMIT_FINAL_SELECTOR,
+    PERIODIC_EXPAND_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR, PERIODIC_K_BASE,
+    PERIODIC_PAYLOAD_WORD0_SELECTOR, PERIODIC_ROUND_SELECTOR, PERIODIC_SCHEDULE_SELECTOR,
+    PERIODIC_SHA_ROW_SELECTOR, PERIODIC_W_BASE, ROUNDS, SEGMENT_ROWS,
 };
+use ed25519_pokos_air::scalar_mul::{FIRST_ROW, PERIODIC_WIDTH, SCALAR_MUL_ROWS};
+use ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
+use ed25519_pokos_air::{
+    DIGEST_LIMBS, PUBLIC_VALUE_COUNT, TRACE_ROWS, state_public_values, word_limbs,
+};
+
+use super::SeedChainTrace;
+use super::scalar_mul_periodic::fill_periodic_columns;
+use super::scalar_mul_trace::write_scalar_mul;
+use super::trace_builder::{write_compression, write_feed_forward_carries, write_payload};
 use zeroize::Zeroizing;
 
 use crate::Seed;
@@ -89,7 +95,7 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
         }
     }
 
-    scalar_mul::fill_periodic_columns(&mut columns);
+    fill_periodic_columns(&mut columns);
     columns
 }
 
@@ -162,15 +168,16 @@ mod tests {
     use p3_matrix::dense::RowMajorMatrixView;
     use p3_matrix::stack::ViewPair;
 
-    use super::super::scalar_mul::{
+    use super::super::SeedChainAir;
+    use super::*;
+    use crate::curve::WINDOW_ENTRIES;
+    use ed25519_pokos_air::columns::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE};
+    use ed25519_pokos_air::scalar_mul::{
         ACC_BASE, ACC_GROUPS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, DIGITS_COL, FINAL_X_ROW,
         FINAL_Y_ROW, HOT_BASE, NIBBLE_BASE, NIBBLES, PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X,
         PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN, PHASE_X_OUT, PHASE_XY, PHASE_Y_IN,
         PHASE_Y_OUT, PRODUCT_SHAPE, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE,
     };
-    use super::super::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE, SeedChainAir};
-    use super::*;
-    use crate::curve::WINDOW_ENTRIES;
 
     #[test]
     fn periodic_columns_mark_seed_chain_roles() {
@@ -442,7 +449,7 @@ mod tests {
 
         assert_eq!(
             honest.public_values[DIGEST_LIMBS..],
-            super::super::public_key_values(&public_key)
+            ed25519_pokos_air::public_key_values(&public_key)
         );
     }
 }

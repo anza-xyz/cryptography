@@ -13,7 +13,7 @@
 /// ```
 /// For each bit position, the output bit equals `y` if the corresponding bit of `x` is 1,
 /// and `z` otherwise.  Used in computing T1 each round.
-pub(crate) fn ch(x: u64, y: u64, z: u64) -> u64 {
+pub fn ch(x: u64, y: u64, z: u64) -> u64 {
     (x & y) ^ ((!x) & z)
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn ch(x: u64, y: u64, z: u64) -> u64 {
 /// ```
 /// For each bit position, the output bit equals 1 if at least two of the three
 /// corresponding input bits are 1 (majority vote).  Used in computing T2 each round.
-pub(crate) fn maj(x: u64, y: u64, z: u64) -> u64 {
+pub fn maj(x: u64, y: u64, z: u64) -> u64 {
     (x & y) ^ (x & z) ^ (y & z)
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn maj(x: u64, y: u64, z: u64) -> u64 {
 /// Σ0(x) = ROTR²⁸(x) XOR ROTR³⁴(x) XOR ROTR³⁹(x)
 /// ```
 /// Applied to the working variable `a` to produce the `sigma0` term that feeds into T2.
-pub(crate) fn big_sigma0(x: u64) -> u64 {
+pub fn big_sigma0(x: u64) -> u64 {
     x.rotate_right(28) ^ x.rotate_right(34) ^ x.rotate_right(39)
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn big_sigma0(x: u64) -> u64 {
 /// Σ1(x) = ROTR¹⁴(x) XOR ROTR¹⁸(x) XOR ROTR⁴¹(x)
 /// ```
 /// Applied to the working variable `e` to produce the `sigma1` term that feeds into T1.
-pub(crate) fn big_sigma1(x: u64) -> u64 {
+pub fn big_sigma1(x: u64) -> u64 {
     x.rotate_right(14) ^ x.rotate_right(18) ^ x.rotate_right(41)
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn big_sigma1(x: u64) -> u64 {
 /// ```text
 /// W[i] = σ1(W[i−2]) + W[i−7] + σ0(W[i−15]) + W[i−16]
 /// ```
-pub(crate) fn small_sigma0(x: u64) -> u64 {
+pub fn small_sigma0(x: u64) -> u64 {
     x.rotate_right(1) ^ x.rotate_right(8) ^ (x >> 7)
 }
 
@@ -75,6 +75,6 @@ pub(crate) fn small_sigma0(x: u64) -> u64 {
 /// ```text
 /// W[i] = σ1(W[i−2]) + W[i−7] + σ0(W[i−15]) + W[i−16]
 /// ```
-pub(crate) fn small_sigma1(x: u64) -> u64 {
+pub fn small_sigma1(x: u64) -> u64 {
     x.rotate_right(19) ^ x.rotate_right(61) ^ (x >> 6)
 }

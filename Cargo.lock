@@ -764,6 +764,7 @@ dependencies = [
 name = "ed25519-pokos"
 version = "0.1.0"
 dependencies = [
+ "ed25519-pokos-air",
  "num-bigint 0.5.1",
  "p3-air",
  "p3-challenger",
@@ -782,6 +783,15 @@ dependencies = [
  "solana-ed25519",
  "wincode",
  "zeroize",
+]
+
+[[package]]
+name = "ed25519-pokos-air"
+version = "0.1.0"
+dependencies = [
+ "p3-air",
+ "p3-field",
+ "p3-koala-bear",
 ]
 
 [[package]]

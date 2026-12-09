@@ -10,11 +10,11 @@ use p3_air::AirBuilder;
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
-use super::columns::{LIMB_BITS, STATE_WORDS, StateWord, WORD_BITS, limb_col};
+use crate::columns::{LIMB_BITS, STATE_WORDS, StateWord, WORD_BITS, limb_col};
 
 /// One of the three words a SHA-512 sigma function XORs together.
 #[derive(Clone, Copy)]
-pub(super) enum SigmaTerm {
+pub enum SigmaTerm {
     /// The input rotated right by this many bits.
     Rotr(usize),
     /// The input shifted right by this many bits.
@@ -22,29 +22,29 @@ pub(super) enum SigmaTerm {
 }
 
 /// Σ0(x) = ROTR²⁸(x) ⊕ ROTR³⁴(x) ⊕ ROTR³⁹(x).
-pub(super) const BIG_SIGMA0: [SigmaTerm; 3] = [
+pub const BIG_SIGMA0: [SigmaTerm; 3] = [
     SigmaTerm::Rotr(28),
     SigmaTerm::Rotr(34),
     SigmaTerm::Rotr(39),
 ];
 
 /// Σ1(x) = ROTR¹⁴(x) ⊕ ROTR¹⁸(x) ⊕ ROTR⁴¹(x).
-pub(super) const BIG_SIGMA1: [SigmaTerm; 3] = [
+pub const BIG_SIGMA1: [SigmaTerm; 3] = [
     SigmaTerm::Rotr(14),
     SigmaTerm::Rotr(18),
     SigmaTerm::Rotr(41),
 ];
 
 /// σ0(x) = ROTR¹(x) ⊕ ROTR⁸(x) ⊕ SHR⁷(x).
-pub(super) const SMALL_SIGMA0: [SigmaTerm; 3] =
+pub const SMALL_SIGMA0: [SigmaTerm; 3] =
     [SigmaTerm::Rotr(1), SigmaTerm::Rotr(8), SigmaTerm::Shr(7)];
 
 /// σ1(x) = ROTR¹⁹(x) ⊕ ROTR⁶¹(x) ⊕ SHR⁶(x).
-pub(super) const SMALL_SIGMA1: [SigmaTerm; 3] =
+pub const SMALL_SIGMA1: [SigmaTerm; 3] =
     [SigmaTerm::Rotr(19), SigmaTerm::Rotr(61), SigmaTerm::Shr(6)];
 
 /// The value `2¹⁶`, the weight of a limb's carry.
-pub(super) fn limb_modulus() -> KoalaBear {
+pub fn limb_modulus() -> KoalaBear {
     KoalaBear::from_u32(1 << LIMB_BITS)
 }
 
@@ -58,7 +58,7 @@ fn pack_limb<AB: AirBuilder<F = KoalaBear>>(bit: impl Fn(usize) -> AB::Expr) -> 
 }
 
 /// Limb `limb` of the word whose 64 bit columns start at `bit_base`.
-pub(super) fn limb_from_bits<AB: AirBuilder<F = KoalaBear>>(
+pub fn limb_from_bits<AB: AirBuilder<F = KoalaBear>>(
     row: &[AB::Var],
     bit_base: usize,
     limb: usize,
@@ -67,7 +67,7 @@ pub(super) fn limb_from_bits<AB: AirBuilder<F = KoalaBear>>(
 }
 
 /// Limb `limb` of working variable `word` (0 = `a` … 7 = `h`).
-pub(super) fn state_limb<AB: AirBuilder<F = KoalaBear>>(
+pub fn state_limb<AB: AirBuilder<F = KoalaBear>>(
     row: &[AB::Var],
     word: usize,
     limb: usize,
@@ -79,7 +79,7 @@ pub(super) fn state_limb<AB: AirBuilder<F = KoalaBear>>(
 }
 
 /// Limb `limb` of a sigma function of the word whose bit columns start at `bit_base`.
-pub(super) fn sigma_limb<AB: AirBuilder<F = KoalaBear>>(
+pub fn sigma_limb<AB: AirBuilder<F = KoalaBear>>(
     row: &[AB::Var],
     bit_base: usize,
     terms: [SigmaTerm; 3],
@@ -97,7 +97,7 @@ pub(super) fn sigma_limb<AB: AirBuilder<F = KoalaBear>>(
 }
 
 /// Limb `limb` of `Maj(a, b, c)`, where each word is given as a row and its first bit column.
-pub(super) fn maj_limb<AB: AirBuilder<F = KoalaBear>>(
+pub fn maj_limb<AB: AirBuilder<F = KoalaBear>>(
     [a, b, c]: [(&[AB::Var], usize); 3],
     limb: usize,
 ) -> AB::Expr {
@@ -109,7 +109,7 @@ pub(super) fn maj_limb<AB: AirBuilder<F = KoalaBear>>(
 }
 
 /// Limb `limb` of `Ch(e, f, g)`, where each word is given as a row and its first bit column.
-pub(super) fn ch_limb<AB: AirBuilder<F = KoalaBear>>(
+pub fn ch_limb<AB: AirBuilder<F = KoalaBear>>(
     [e, f, g]: [(&[AB::Var], usize); 3],
     limb: usize,
 ) -> AB::Expr {
@@ -121,7 +121,7 @@ pub(super) fn ch_limb<AB: AirBuilder<F = KoalaBear>>(
 }
 
 /// The carry out of limb `limb`, read from `width` carry-bit columns per limb.
-pub(super) fn carry<AB: AirBuilder<F = KoalaBear>>(
+pub fn carry<AB: AirBuilder<F = KoalaBear>>(
     row: &[AB::Var],
     carry_bit_base: usize,
     width: usize,

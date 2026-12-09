@@ -3,28 +3,25 @@
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
-use super::columns::{
+use ed25519_pokos_air::columns::{
     AIR_WIDTH, BIT_A_BASE, BIT_B_BASE, BIT_E_BASE, BIT_F_BASE, BIT_W_BASE, CARRY_A_BIT_BASE,
     CARRY_E_BIT_BASE, CARRY_SCHED_BIT_BASE, LIMB_BITS, LIMB_C, LIMB_CH, LIMB_D, LIMB_G, LIMB_H,
     LIMB_MAJ, LIMBS_PER_WORD, PAYLOAD_WORDS, ROUND_CARRY_BITS, ROUNDS, SCHED_CARRY_BITS,
     SCHED_STAGE_SMALL_SIGMA0, SCHED_STAGE_SMALL_SIGMA1, SCHED_STAGE_WORD, SCHED_STAGES, WORD_BITS,
     feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
+use ed25519_pokos_air::limbs;
+use ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
+use ed25519_pokos_air::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+
 use crate::segments::BLOCK_WORDS;
 use crate::stark::sha512::BlockTrace;
-use crate::stark::sha512::constants::{INITIAL_STATE, K};
-use crate::stark::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
 
 /// One trace row.
 pub(super) type Row = [KoalaBear; AIR_WIDTH];
 
 /// The limbs of a word, or of an unreduced limb-wise sum of words.
 type Limbs = [u32; LIMBS_PER_WORD];
-
-/// The 16-bit limbs of `value` as field elements, least significant first.
-pub(crate) fn word_limbs(value: u64) -> [KoalaBear; LIMBS_PER_WORD] {
-    limbs(value).map(KoalaBear::from_u32)
-}
 
 /// Writes one compression into `rows`: a row per round, then the row of the final state.
 ///
@@ -141,10 +138,6 @@ fn set_carry_bits(row: &mut Row, carry_bit_base: usize, width: usize, carries: L
                 KoalaBear::from_bool((carry >> bit) & 1 == 1);
         }
     }
-}
-
-fn limbs(value: u64) -> Limbs {
-    core::array::from_fn(|limb| ((value >> (LIMB_BITS * limb)) & 0xffff) as u32)
 }
 
 /// Adds words limb by limb, without carrying between limbs.

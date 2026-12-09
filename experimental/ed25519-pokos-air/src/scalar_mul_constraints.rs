@@ -1,12 +1,15 @@
 //! Constraints of the scalar-multiplication rows.  The `scalar_mul` module describes the
 //! rows, the registers and the identities these constraints enforce.
 
+use alloc::vec::Vec;
+
 use p3_air::AirBuilder;
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
-use super::columns::PAYLOAD_BASE;
-use super::scalar_mul::{
+use crate::WINDOW_ENTRIES;
+use crate::columns::PAYLOAD_BASE;
+use crate::scalar_mul::{
     ACC_BASE, ACC_GROUPS, BUS_LIMB_BITS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CANONICAL_CARRY_BASE,
     CARRIES, CarryShape, DIGITS_COL, GROUP_BITS, Groups, HOT_BASE, NIBBLE_BASE, NIBBLES,
     PERIODIC_FINAL_X, PERIODIC_FINAL_Y, PERIODIC_LIMB_CHECK_BASE, PERIODIC_LIMB_START,
@@ -16,16 +19,15 @@ use super::scalar_mul::{
     SCALAR_LIMBS, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE, digits, pack, product_groups, table_col,
     value_groups,
 };
-use crate::curve::WINDOW_ENTRIES;
 
 /// Number of public values that bind the public key: the limbs of `y`, then the parity of `x`.
-pub(crate) const PUBLIC_KEY_VALUES: usize = BUS_LIMBS + 1;
+pub const PUBLIC_KEY_VALUES: usize = BUS_LIMBS + 1;
 
 /// Adds the constraints of the scalar multiplication.
 ///
 /// `periodic` holds every periodic column of the row, and `public_key` the
 /// [`PUBLIC_KEY_VALUES`] public values of the key.
-pub(super) fn eval_scalar_mul<AB: AirBuilder<F = KoalaBear>>(
+pub fn eval_scalar_mul<AB: AirBuilder<F = KoalaBear>>(
     builder: &mut AB,
     local: &[AB::Var],
     next: &[AB::Var],
