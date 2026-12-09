@@ -77,7 +77,10 @@ fn random(out: &mut [u8]) -> Result<(), Error> {
 pub fn generate<P: ParamSet>() -> Result<(SigningKey<P>, VerifyingKey<P>), Error> {
     let mut seeds = vec![0u8; 3 * P::N];
     random(&mut seeds)?;
-    keygen_from_seeds(&seeds[..P::N], &seeds[P::N..2 * P::N], &seeds[2 * P::N..])
+    let out = keygen_from_seeds(&seeds[..P::N], &seeds[P::N..2 * P::N], &seeds[2 * P::N..]);
+    // `seeds` holds `SK.seed` and `SK.prf`.
+    secret::wipe(&mut seeds);
+    out
 }
 
 /// Deterministic key generation from `SK.seed`, `SK.prf` and `PK.seed` (each `n` bytes).
