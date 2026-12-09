@@ -1,0 +1,28 @@
+[package]
+name = "solana-xmss"
+description = "XMSS-style stateful hash-based signatures, generic over the hash function"
+version = "0.1.0"
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+edition = "2024"
+readme = "README.md"
+
+[dependencies]
+digest = { workspace = true }
+sha2 = { workspace = true }
+zeroize = { workspace = true, optional = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+hex-literal = { workspace = true }
+proptest = { workspace = true }
+
+[features]
+default = ["alloc"]
+alloc = ["dep:zeroize"]
+
+[[bench]]
+name = "wots"
+harness = false
