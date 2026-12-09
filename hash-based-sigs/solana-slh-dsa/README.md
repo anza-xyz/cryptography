@@ -74,6 +74,10 @@ matters. Batch verification (`verify_batch`) scales close to linearly: sha2-128s
 
 ## Status / caveats
 
+* `SLH_BACKEND=<name>` forces a hash backend (`portable`, `arm-sha2`, `arm-sha512`, `neon`, `sha-ni`, `avx2`,
+  `avx512`); a forced backend that is unsupported or fails its self-test panics instead of falling back. Run the
+  test suite with `SLH_BACKEND=portable` to check the whole library against the portable reference.
+
 * The measurements above are AArch64 only. The x86-64 kernels (SHA-NI, AVX2, AVX-512) were written and
   type-checked (`cargo check --target x86_64-apple-darwin`) but **never executed or timed**, because the development
   machine cannot run x86. They are guarded by the self-test described above, and CI (`.github/workflows/ci.yml`) runs

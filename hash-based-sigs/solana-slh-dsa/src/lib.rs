@@ -4,6 +4,7 @@
 #![allow(clippy::needless_range_loop, clippy::chunks_exact_to_as_chunks)]
 
 pub mod adrs;
+mod backend;
 mod hash;
 mod keccak;
 mod params;

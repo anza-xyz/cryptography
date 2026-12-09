@@ -66,14 +66,14 @@ pub fn backend() -> Backend {
     *BACKEND.get_or_init(|| {
         let candidates = [
             #[cfg(target_arch = "aarch64")]
-            Backend::Neon,
+            (Backend::Neon, "neon"),
             #[cfg(target_arch = "x86_64")]
-            Backend::Avx512,
+            (Backend::Avx512, "avx512"),
             #[cfg(target_arch = "x86_64")]
-            Backend::Avx2,
-            Backend::Portable,
+            (Backend::Avx2, "avx2"),
+            (Backend::Portable, "portable"),
         ];
-        candidates.into_iter().find(|b| b.supported() && b.self_test()).unwrap()
+        crate::backend::select(&candidates, Backend::supported, Backend::self_test)
     })
 }
 

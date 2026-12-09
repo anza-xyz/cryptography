@@ -95,12 +95,12 @@ pub fn backend256() -> Backend256 {
     *BACKEND.get_or_init(|| {
         let candidates = [
             #[cfg(target_arch = "aarch64")]
-            Backend256::ArmSha2,
+            (Backend256::ArmSha2, "arm-sha2"),
             #[cfg(target_arch = "x86_64")]
-            Backend256::ShaNi,
-            Backend256::Portable,
+            (Backend256::ShaNi, "sha-ni"),
+            (Backend256::Portable, "portable"),
         ];
-        candidates.into_iter().find(|b| b.supported() && b.self_test()).unwrap()
+        crate::backend::select(&candidates, Backend256::supported, Backend256::self_test)
     })
 }
 
@@ -152,10 +152,10 @@ pub fn backend512() -> Backend512 {
     *BACKEND.get_or_init(|| {
         let candidates = [
             #[cfg(target_arch = "aarch64")]
-            Backend512::ArmSha512,
-            Backend512::Portable,
+            (Backend512::ArmSha512, "arm-sha512"),
+            (Backend512::Portable, "portable"),
         ];
-        candidates.into_iter().find(|b| b.supported() && b.self_test()).unwrap()
+        crate::backend::select(&candidates, Backend512::supported, Backend512::self_test)
     })
 }
 
