@@ -2,7 +2,7 @@
 //!
 //! The table columns hold the nibbles of every point of the base-point table, which are
 //! far larger than the table itself.  So the export keeps the columns that do not hold the
-//! table as sparse entries and the table as bytes; [`PeriodicExport`] says how to read it.
+//! table as sparse entries and the table as bytes; the function below gives the layout.
 
 use ed25519_pokos_air::scalar_mul::PERIODIC_TABLE_P_BASE;
 use p3_field::PrimeField32;
