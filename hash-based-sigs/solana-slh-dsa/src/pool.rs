@@ -4,7 +4,8 @@
 //! itself and returns once every index has been processed, so it never depends on a worker
 //! actually waking up.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,8 @@ struct Task {
     done: AtomicUsize,
     /// How many more workers may still join this task.
     slots: AtomicUsize,
+    /// Set if any job panicked; `par_for` then panics after every job has finished.
+    panicked: AtomicBool,
 }
 
 // SAFETY: `f` points to a `Sync` closure and is only used while the owning `par_for` call is alive.
@@ -35,7 +38,11 @@ impl Task {
                 return;
             }
             // SAFETY: `i < n` means `par_for` has not returned yet (it waits for `done == n`).
-            unsafe { (*self.f)(i) };
+            // A panic must not unwind out of here: `done` has to reach `n` so that `par_for` neither
+            // hangs nor returns (invalidating `f`) while other threads still run jobs.
+            if catch_unwind(AssertUnwindSafe(|| unsafe { (*self.f)(i) })).is_err() {
+                self.panicked.store(true, Ordering::Relaxed);
+            }
             self.done.fetch_add(1, Ordering::Release);
         }
     }
@@ -114,6 +121,7 @@ pub fn par_for(threads: usize, n: usize, f: &(dyn Fn(usize) + Sync)) {
         next: AtomicUsize::new(0),
         done: AtomicUsize::new(0),
         slots: AtomicUsize::new((threads - 1).min(n - 1)),
+        panicked: AtomicBool::new(false),
     });
     {
         // The epoch must change under the lock, or a worker about to sleep could miss the wake-up.
@@ -127,9 +135,27 @@ pub fn par_for(threads: usize, n: usize, f: &(dyn Fn(usize) + Sync)) {
         std::thread::yield_now();
     }
     p.state.lock().unwrap().task = None;
+    assert!(!task.panicked.load(Ordering::Relaxed), "a par_for job panicked");
 }
 
 /// Number of threads `par_for` may use (the workers plus the caller).
 pub fn max_threads() -> usize {
     pool().workers + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_panic_is_propagated_without_hanging() {
+        let r = catch_unwind(|| par_for(0, 64, &|i| assert_ne!(i, 40)));
+        assert!(r.is_err());
+        // The pool is still usable afterwards.
+        let sum = AtomicUsize::new(0);
+        par_for(0, 64, &|i| {
+            sum.fetch_add(i, Ordering::Relaxed);
+        });
+        assert_eq!(sum.into_inner(), 63 * 64 / 2);
+    }
 }
