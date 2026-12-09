@@ -16,15 +16,16 @@ use crate::scalar_mul::{
     PERIODIC_PHASE_BASE, PERIODIC_START, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE,
     PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X, PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN,
     PHASE_X_OUT, PHASE_XY, PHASE_Y_IN, PHASE_Y_OUT, PRODUCT_SHAPE, QUOTIENT_GROUP, QUOTIENT_WEIGHT,
-    SCALAR_LIMBS, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE, digits, pack, product_groups, table_col,
-    value_groups,
+    SCALAR_LIMBS, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE, digits, pack, product_groups_in,
+    table_col, value_groups,
 };
 
 /// Number of public values that bind the public key: the limbs of `y`, then the parity of `x`.
 pub const PUBLIC_KEY_VALUES: usize = BUS_LIMBS + 1;
 
-/// Number of sections [`eval_scalar_mul_section`] splits the constraints into.
-pub const SCALAR_MUL_SECTIONS: usize = 7;
+/// Number of sections [`eval_scalar_mul_section`] splits the constraints into: the pieces of
+/// the next-accumulator constraints, then four more.
+pub const SCALAR_MUL_SECTIONS: usize = ACCUMULATOR_PIECES + 4;
 
 /// A group of accumulator terms that a next-accumulator constraint adds.
 #[derive(Clone, Copy)]
@@ -74,8 +75,61 @@ const NEXT_ACCUMULATORS: [NextAccumulator; 13] = [
     (PHASE_XY, 0, &[(1, Term::ByNibbles)]),
 ];
 
-/// The entries of [`NEXT_ACCUMULATORS`] that each of the first three sections adds.
-const ACCUMULATOR_SECTIONS: [core::ops::Range<usize>; 3] = [0..4, 4..8, 8..13];
+/// How the entries of [`NEXT_ACCUMULATORS`] are cut into pieces, in order: the first entry,
+/// the number of entries, and whether the piece is cut by groups.
+///
+/// An entry with a product is the costly one, so it is cut into [`GROUP_CHUNKS`] pieces of
+/// groups, and the entries between them are cheap and each run stays whole.  Cutting by
+/// groups keeps the order the constraints are folded in: an entry's groups follow one
+/// another.
+const PIECE_PLAN: [(usize, usize, bool); 11] = [
+    (0, 1, false),
+    (1, 1, true),
+    (2, 2, false),
+    (4, 1, true),
+    (5, 1, true),
+    (6, 1, true),
+    (7, 1, true),
+    (8, 1, true),
+    (9, 2, false),
+    (11, 1, true),
+    (12, 1, true),
+];
+
+/// The groups of one chunk of a product entry.
+const GROUP_CHUNK: usize = ACC_GROUPS.div_ceil(GROUP_CHUNKS);
+/// The pieces a product entry is cut into.
+const GROUP_CHUNKS: usize = 4;
+
+/// The number of pieces of the next-accumulator constraints.
+const ACCUMULATOR_PIECES: usize = {
+    let mut pieces = 0;
+    let mut i = 0;
+    while i < PIECE_PLAN.len() {
+        pieces += if PIECE_PLAN[i].2 { GROUP_CHUNKS } else { 1 };
+        i += 1;
+    }
+    pieces
+};
+
+/// The entries and the groups that piece `piece` of the next-accumulator constraints adds.
+fn accumulator_piece(piece: usize) -> (core::ops::Range<usize>, core::ops::Range<usize>) {
+    let mut first_piece = 0;
+    for &(first, count, chunked) in &PIECE_PLAN {
+        let pieces = if chunked { GROUP_CHUNKS } else { 1 };
+        if piece < first_piece + pieces {
+            let chunk = piece - first_piece;
+            let groups = if chunked {
+                chunk * GROUP_CHUNK..((chunk + 1) * GROUP_CHUNK).min(ACC_GROUPS)
+            } else {
+                0..ACC_GROUPS
+            };
+            return (first..first + count, groups);
+        }
+        first_piece += pieces;
+    }
+    panic!("there is no such piece of the next-accumulator constraints");
+}
 
 fn phase<AB: AirBuilder<F = KoalaBear>>(builder: &AB, phase: usize) -> AB::Expr {
     builder.periodic_values()[PERIODIC_PHASE_BASE + phase].into()
@@ -126,7 +180,7 @@ fn acc<AB: AirBuilder<F = KoalaBear>>(local: &[AB::Var], slot: usize) -> Groups<
 }
 
 /// Adds the constraints of one section of the scalar multiplication, in the order of the
-/// whole: the next-accumulator constraints in three sections, the carry chains, the
+/// whole: the next-accumulator constraints in pieces, the carry chains, the
 /// registers, the table selection with the scalar, and the first and final rows.
 ///
 /// `public_key` holds the [`PUBLIC_KEY_VALUES`] public values of the key.
@@ -140,12 +194,17 @@ pub fn eval_scalar_mul_section<AB: AirBuilder<F = KoalaBear>>(
     public_key: &[AB::PublicVar],
 ) {
     match section {
-        0..=2 => eval_accumulators(builder, ACCUMULATOR_SECTIONS[section].clone()),
-        3 => eval_carry_chains(builder),
-        4 => eval_registers(builder),
-        5 => eval_table_selection(builder),
-        6 => eval_first_and_final_rows(builder, public_key),
-        _ => panic!("there is no such section of the scalar multiplication"),
+        s if s < ACCUMULATOR_PIECES => {
+            let (entries, groups) = accumulator_piece(s);
+            eval_accumulators(builder, entries, groups);
+        }
+        s => match s - ACCUMULATOR_PIECES {
+            0 => eval_carry_chains(builder),
+            1 => eval_registers(builder),
+            2 => eval_table_selection(builder),
+            3 => eval_first_and_final_rows(builder, public_key),
+            _ => panic!("there is no such section of the scalar multiplication"),
+        },
     }
 }
 
@@ -161,6 +220,7 @@ struct Products<AB: AirBuilder<F = KoalaBear>> {
 fn eval_accumulators<AB: AirBuilder<F = KoalaBear>>(
     builder: &mut AB,
     entries: core::ops::Range<usize>,
+    groups: core::ops::Range<usize>,
 ) {
     let main = builder.main();
     let (local, next) = (main.current_slice(), main.next_slice());
@@ -181,15 +241,15 @@ fn eval_accumulators<AB: AirBuilder<F = KoalaBear>>(
                 }
                 Term::ByNibbles if products.by_nibbles.is_none() => {
                     let nibbles = exprs::<AB>(local, NIBBLE_BASE..NIBBLE_BASE + NIBBLES);
-                    products.by_nibbles = Some(product_groups(&bits, &nibbles));
+                    products.by_nibbles = Some(product_groups_in(&bits, &nibbles, groups.clone()));
                 }
                 Term::ByP if products.by_slot_p.is_none() => {
                     let slot = selected(builder, &hot, PERIODIC_TABLE_P_BASE);
-                    products.by_slot_p = Some(product_groups(&bits, &slot));
+                    products.by_slot_p = Some(product_groups_in(&bits, &slot, groups.clone()));
                 }
                 Term::ByQ if products.by_slot_q.is_none() => {
                     let slot = selected(builder, &hot, PERIODIC_TABLE_Q_BASE);
-                    products.by_slot_q = Some(product_groups(&bits, &slot));
+                    products.by_slot_q = Some(product_groups_in(&bits, &slot, groups.clone()));
                 }
                 _ => {}
             }
@@ -197,7 +257,7 @@ fn eval_accumulators<AB: AirBuilder<F = KoalaBear>>(
 
         let on = phase(builder, on);
         let mut rows = builder.when(on);
-        for group in 0..ACC_GROUPS {
+        for group in groups.clone() {
             let expected: AB::Expr = terms
                 .iter()
                 .map(|&(sign, term)| {

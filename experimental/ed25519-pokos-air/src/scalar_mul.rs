@@ -321,6 +321,18 @@ pub fn value_groups<R: PrimeCharacteristicRing>(bits: &[R]) -> Groups<R> {
 
 /// The accumulator terms of the product of a value given as bits and a value given as nibbles.
 pub fn product_groups<R: PrimeCharacteristicRing>(bits: &[R], nibbles: &[R]) -> Groups<R> {
+    product_groups_in(bits, nibbles, 0..ACC_GROUPS)
+}
+
+/// [`product_groups`] for the groups in `wanted` only: the others are zero.
+///
+/// Each group costs about the same, so a verifier with little room can take the groups in
+/// turn.
+pub fn product_groups_in<R: PrimeCharacteristicRing>(
+    bits: &[R],
+    nibbles: &[R],
+    wanted: core::ops::Range<usize>,
+) -> Groups<R> {
     // nibble · weight, for every weight a position can have within its group, and the
     // same times 19 for the positions that fold.
     let scaled = |factor: u32| -> Vec<[R; GROUP_BITS]> {
@@ -343,9 +355,16 @@ pub fn product_groups<R: PrimeCharacteristicRing>(bits: &[R], nibbles: &[R]) -> 
             } else {
                 (position - FIELD_BITS, &folded)
             };
-            partial[position / GROUP_BITS] += terms[nibble][position % GROUP_BITS].clone();
+            if wanted.contains(&(position / GROUP_BITS)) {
+                partial[position / GROUP_BITS] += terms[nibble][position % GROUP_BITS].clone();
+            }
         }
-        for (group, partial) in groups.iter_mut().zip(partial) {
+        for (group, partial) in groups
+            .iter_mut()
+            .zip(partial)
+            .skip(wanted.start)
+            .take(wanted.len())
+        {
             *group += bit.clone() * partial;
         }
     }
