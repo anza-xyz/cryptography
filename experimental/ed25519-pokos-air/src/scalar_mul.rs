@@ -348,7 +348,15 @@ pub fn product_groups_in<R: Algebra<KoalaBear>>(
     for j in (0..len).rev() {
         suffix[j] = bits[j].clone() + suffix[j + 1].double();
     }
-    let two_to = |power: usize| KoalaBear::TWO.exp_u64(power as u64);
+    // The powers of two the windows scale by: up to the number of bits, and the shifts of the
+    // windows that start before the first bit.
+    let mut powers = Vec::with_capacity(len + 4 * NIBBLES);
+    let mut power = KoalaBear::ONE;
+    for _ in 0..len + 4 * NIBBLES {
+        powers.push(power);
+        power = power.double();
+    }
+    let two_to = |power: usize| powers[power];
     // `sum_{k < length} 2^k bits[start + k]`, for the bits that exist.
     let window = |start: isize, length: usize| -> R {
         let first = start.max(0) as usize;
