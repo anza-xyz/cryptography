@@ -240,3 +240,17 @@ jobs:
         env:
           SLH_REQUIRE_HW: "1"
         run: cargo test --release -p solana-slh-dsa
+
+      # The portable code is the reference the SIMD kernels are checked against, so it gets the
+      # full KAT suite too.
+      - name: Test (portable backends)
+        env:
+          SLH_BACKEND: portable
+        run: cargo test --release -p solana-slh-dsa
+
+      # AVX-512 is not guaranteed on hosted runners, so only AVX2 is forced here.
+      - name: Test (AVX2 Keccak)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          SLH_BACKEND: avx2
+        run: cargo test --release -p solana-slh-dsa
