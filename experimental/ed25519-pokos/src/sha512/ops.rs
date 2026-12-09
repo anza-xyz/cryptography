@@ -5,18 +5,6 @@
 //! implementation ([`crate::sha512::Sha512Circuit`]) and by the AIR trace builder to
 //! populate witness columns.
 
-use p3_field::PrimeCharacteristicRing;
-use p3_koala_bear::KoalaBear;
-
-/// Converts a `u64` scalar into a KoalaBear field element.
-///
-/// KoalaBear's modulus is 2³¹ − 2²⁴ + 1, so the value is reduced modulo p.  This is
-/// used throughout the trace builder to store 64-bit words (and derived values) inside
-/// the field-valued trace matrix.
-pub(crate) fn bb(x: u64) -> KoalaBear {
-    KoalaBear::from_u64(x)
-}
-
 /// SHA-512 Choose function — Ch(x, y, z).
 ///
 /// Defined in FIPS 180-4 §4.1.3 as:

@@ -26,15 +26,12 @@ use crate::{
 /// Number of real SHA-512 segments in the seed chain (commit, derive, hash_sk).
 pub const ACTIVE_SEGMENT_COUNT: usize = 3;
 
-/// Number of segments after padding to the next power of two for the AIR.
-pub const ACTIVE_PADDED_SEGMENT_COUNT: usize = ACTIVE_SEGMENT_COUNT.next_power_of_two();
-
-/// Total number of AIR trace rows for the padded seed chain
-/// (`ACTIVE_PADDED_SEGMENT_COUNT × 128`).
-pub const ACTIVE_AIR_TRACE_ROWS: usize = 128 * ACTIVE_PADDED_SEGMENT_COUNT;
+/// Total number of AIR trace rows: the three segments back to back, padded to a power of two.
+pub const ACTIVE_AIR_TRACE_ROWS: usize =
+    (ACTIVE_SEGMENT_COUNT * crate::sha512::SEGMENT_ROWS).next_power_of_two();
 
 /// Number of columns in the AIR trace.
-pub const ACTIVE_AIR_TRACE_COLS: usize = 1076;
+pub const ACTIVE_AIR_TRACE_COLS: usize = crate::sha512::AIR_WIDTH;
 
 /// Identifies which of the three seed-chain segments a layout or constraint belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

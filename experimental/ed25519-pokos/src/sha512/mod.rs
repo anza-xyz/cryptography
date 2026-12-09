@@ -21,11 +21,12 @@ mod private_seed_chain;
 mod proof_api;
 mod trace;
 
+pub(crate) use air::{AIR_WIDTH, SEGMENT_ROWS};
 pub use circuit::Sha512Circuit;
 pub use constants::INITIAL_STATE;
 pub(crate) use proof_api::{
-    Sha512ProofSettings, Sha512SegmentChainProof, Sha512StarkConfig,
-    deserialize_segment_chain_proof, serialize_segment_chain_proof,
+    Sha512ProofSettings, Sha512SegmentChainProof, deserialize_segment_chain_proof,
+    serialize_segment_chain_proof,
 };
 
 pub(crate) use private_seed_chain::{

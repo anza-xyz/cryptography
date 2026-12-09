@@ -32,9 +32,9 @@ The STARK runs in Plonky3's zero-knowledge mode: `HidingFriPcs` over a salted
 `MerkleTreeHidingMmcs`.  Every private commitment carries random codewords and
 salted leaves, the trace is randomized before the quotient is computed, and the
 prover draws all of this from operating-system entropy, so two proofs of the
-same seed differ.  The public preprocessed trace is committed with a fixed
-public salt stream instead, because the prover and the verifier must derive the
-same commitment for it.
+same seed differ.  Nothing public is committed: the round constants, the fixed
+message words and the row selectors are periodic columns, which the prover and
+the verifier each evaluate from the AIR.
 
 ## Security tradeoff
 
@@ -84,7 +84,7 @@ to an external Ed25519 signature.  The result is far more practical:
 
 | Construction | Proof size (default settings) |
 |---|---|
-| This crate (temporary) | ~193 KB |
+| This crate (temporary) | ~52 KB |
 | Fully end-to-end | not yet practical |
 
 ## Crate layout
@@ -151,36 +151,35 @@ Sample output (fixed seed `[7u8; 32]`, timings vary by machine):
 ```
 commit_of_seed: [01, ff, 79, 8a, 05, 6f, b4, a4, 25, 13, 16, d5, 9e, a3, fe, 21, e9, 1e, 56, dd, 6b, cb, 69, db, 03, dd, 27, f2, 06, 8d, 9a, a2, ca, c0, cc, f2, 6f, d3, 9f, 4c, cb, ac, 00, 8a, d8, c1, c0, 70, f8, 51, d2, c4, 64, b0, e7, bb, de, 4f, 86, bb, 0e, 2f, e1, dc]
 hash_of_sk: [52, 5c, 52, 0a, 8a, 61, bf, 28, df, 5b, a5, 4e, 31, fe, 53, 2d, 43, 3a, 35, 91, 5d, 6e, 78, 71, 4f, 01, 4c, de, c7, d8, 5f, 48, 9e, 91, a4, 3a, c9, be, 1b, ce, 63, a1, 15, 79, 84, 14, b4, ef, 06, c6, ec, c9, 60, 78, 0a, 52, 0c, ff, 48, d8, 75, fd, 6a, 67]
-proving_time_ms: 1436
+proving_time_ms: 1602
 verification_time_ms: 1
-air_trace_rows: 512
-air_trace_cols: 1076
-proof_bytes: 193549
+air_trace_rows: 256
+air_trace_cols: 452
+proof_bytes: 52281
 verification: ok
 ```
 
 The trace shape is stable unless the AIR changes.  The proof size varies by a
-few hundred bytes from run to run, because the proof is randomized.
+kilobyte or so from run to run, because the proof is randomized.
 
 ## Proof size and prover cost
 
 The default `Sha512ProofSettings` minimize proof size at 100 bits of
 conjectured security, as Plonky3's estimator computes it (a unit test checks
-this).  Every FRI query opens a full row of the ~1100-column trace, so the
-proof is dominated by the query count; the defaults buy queries down with a
-`2^10` blowup.  Grinding is capped at 12 bits per site, so it adds only
-milliseconds:
+this).  Every FRI query opens a full row of the 452-column trace, so the proof
+grows with the query count; the defaults buy queries down with a `2^13` blowup.
+Grinding is capped at 12 bits per site, so it adds only milliseconds:
 
 | log blowup | Queries | Proof size | Prover peak memory | Proving time |
 |---|---|---|---|---|
-| 8 | 12 | ~228 KB | ~2.7 GB | ~0.4 s |
-| 9 | 10 | ~203 KB | ~5.4 GB | ~0.7 s |
-| **10 (default)** | **9** | **~193 KB** | **~11 GB** | **~1.4 s** |
+| 9 | 10 | ~60 KB | ~0.7 GB | ~0.15 s |
+| 10 | 9 | ~58 KB | ~1.4 GB | ~0.25 s |
+| 12 | 8 | ~56 KB | ~5.4 GB | ~0.9 s |
+| **13 (default)** | **7** | **~52 KB** | **~11 GB** | **~1.8 s** |
 
 Prover memory doubles with each step of blowup.  Measured on an Apple
-M-series laptop.  The verifier is unaffected: for the default settings it uses
-a pinned commitment to the public preprocessed trace instead of recommitting
-it, and verifies in about a millisecond.
+M-series laptop.  The verifier is unaffected: it commits to nothing and
+verifies in a millisecond or two.
 
 ## Current implementation status
 

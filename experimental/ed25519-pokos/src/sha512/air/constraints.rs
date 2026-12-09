@@ -1,229 +1,140 @@
+//! Expressions the AIR constraints are built from.
+//!
+//! Every function here returns the 16-bit limb of some word as a polynomial in the trace
+//! cells of one row.  A limb read from bit columns is a linear combination of them; a limb
+//! of a bitwise function is a combination of degree-2 or degree-3 products.  None of them
+//! needs a range check of its own: the bit columns are constrained to be bits, so each
+//! expression is a 16-bit integer by construction.
+
 use p3_air::AirBuilder;
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
-use super::columns::{LAG1_BIT_BASE, LAG14_BIT_BASE};
-use super::columns::{
-    LIMBS_PER_WORD, SCHED_CARRY_BASE, WORD_A, WORD_W, carry_bit_col, carry_bit_width, lag_limb_col,
-    limb_col, private_sk_limb_col,
-};
+use super::columns::{LIMB_BITS, STATE_WORDS, StateWord, WORD_BITS, limb_col};
 
-pub(super) fn constrain_add_5_limbs<AB: AirBuilder<F = KoalaBear>>(
-    builder: &mut AB,
-    row: &[AB::Var],
-    ops: [usize; 5],
-    out: usize,
-    carry_base: usize,
-) {
-    let two16 = KoalaBear::from_u32(1 << 16);
-    let mut carry_in = AB::Expr::ZERO;
-
-    for limb in 0..LIMBS_PER_WORD {
-        let carry_out = row[carry_base + limb];
-        constrain_carry_max::<AB>(builder, row, carry_base + limb, 4);
-        let sum = row[limb_col(ops[0], limb)]
-            + row[limb_col(ops[1], limb)]
-            + row[limb_col(ops[2], limb)]
-            + row[limb_col(ops[3], limb)]
-            + row[limb_col(ops[4], limb)]
-            + carry_in;
-        let rhs = row[limb_col(out, limb)] + carry_out * two16;
-        builder.assert_eq(sum, rhs);
-        carry_in = carry_out.into();
-    }
+/// One of the three words a SHA-512 sigma function XORs together.
+#[derive(Clone, Copy)]
+pub(super) enum SigmaTerm {
+    /// The input rotated right by this many bits.
+    Rotr(usize),
+    /// The input shifted right by this many bits.
+    Shr(usize),
 }
 
-pub(super) fn constrain_add_2_limbs<AB: AirBuilder<F = KoalaBear>>(
-    builder: &mut AB,
-    row: &[AB::Var],
-    lhs: usize,
-    rhs: usize,
-    out: usize,
-    carry_base: usize,
-) {
-    let two16 = KoalaBear::from_u32(1 << 16);
-    let mut carry_in = AB::Expr::ZERO;
+/// Σ0(x) = ROTR²⁸(x) ⊕ ROTR³⁴(x) ⊕ ROTR³⁹(x).
+pub(super) const BIG_SIGMA0: [SigmaTerm; 3] = [
+    SigmaTerm::Rotr(28),
+    SigmaTerm::Rotr(34),
+    SigmaTerm::Rotr(39),
+];
 
-    for limb in 0..LIMBS_PER_WORD {
-        let carry_out = row[carry_base + limb];
-        constrain_carry_max::<AB>(builder, row, carry_base + limb, 1);
-        let sum = row[limb_col(lhs, limb)] + row[limb_col(rhs, limb)] + carry_in;
-        let expected = row[limb_col(out, limb)] + carry_out * two16;
-        builder.assert_eq(sum, expected);
-        carry_in = carry_out.into();
-    }
+/// Σ1(x) = ROTR¹⁴(x) ⊕ ROTR¹⁸(x) ⊕ ROTR⁴¹(x).
+pub(super) const BIG_SIGMA1: [SigmaTerm; 3] = [
+    SigmaTerm::Rotr(14),
+    SigmaTerm::Rotr(18),
+    SigmaTerm::Rotr(41),
+];
+
+/// σ0(x) = ROTR¹(x) ⊕ ROTR⁸(x) ⊕ SHR⁷(x).
+pub(super) const SMALL_SIGMA0: [SigmaTerm; 3] =
+    [SigmaTerm::Rotr(1), SigmaTerm::Rotr(8), SigmaTerm::Shr(7)];
+
+/// σ1(x) = ROTR¹⁹(x) ⊕ ROTR⁶¹(x) ⊕ SHR⁶(x).
+pub(super) const SMALL_SIGMA1: [SigmaTerm; 3] =
+    [SigmaTerm::Rotr(19), SigmaTerm::Rotr(61), SigmaTerm::Shr(6)];
+
+/// The value `2¹⁶`, the weight of a limb's carry.
+pub(super) fn limb_modulus() -> KoalaBear {
+    KoalaBear::from_u32(1 << LIMB_BITS)
 }
 
-pub(super) fn constrain_add_2_limbs_across_rows<AB: AirBuilder<F = KoalaBear>>(
-    builder: &mut AB,
-    local: &[AB::Var],
-    next: &[AB::Var],
-    lhs: usize,
-    rhs: usize,
-    out_next: usize,
-    carry_base: usize,
-) {
-    let two16 = KoalaBear::from_u32(1 << 16);
-    let mut carry_in = AB::Expr::ZERO;
-
-    for limb in 0..LIMBS_PER_WORD {
-        let carry_out = local[carry_base + limb];
-        constrain_carry_max::<AB>(builder, local, carry_base + limb, 1);
-        let sum = local[limb_col(lhs, limb)] + local[limb_col(rhs, limb)] + carry_in;
-        let expected = next[limb_col(out_next, limb)] + carry_out * two16;
-        builder.assert_eq(sum, expected);
-        carry_in = carry_out.into();
+/// Sums `bit(i) * 2^i` over the bits of a limb.
+fn pack_limb<AB: AirBuilder<F = KoalaBear>>(bit: impl Fn(usize) -> AB::Expr) -> AB::Expr {
+    let mut limb = AB::Expr::ZERO;
+    for i in 0..LIMB_BITS {
+        limb += bit(i) * KoalaBear::from_u32(1 << i);
     }
+    limb
 }
 
-pub(super) fn constrain_schedule_recurrence<B: AirBuilder<F = KoalaBear>>(
-    builder: &mut B,
-    row: &[B::Var],
-    selector: B::Expr,
-) {
-    let two16 = KoalaBear::from_u32(1 << 16);
-    let mut carry_in = B::Expr::ZERO;
-
-    for limb in 0..LIMBS_PER_WORD {
-        let sigma1_limb = pack_small_sigma1_limb::<B>(row, limb);
-        let sigma0_limb = pack_small_sigma0_limb::<B>(row, limb);
-        let lag7_limb = row[lag_limb_col(6, limb)];
-        let lag16_limb = row[lag_limb_col(15, limb)];
-        let carry_out = row[SCHED_CARRY_BASE + limb];
-        constrain_carry_max::<B>(builder, row, SCHED_CARRY_BASE + limb, 3);
-
-        let sum = sigma1_limb + lag7_limb + sigma0_limb + lag16_limb + carry_in;
-        let expected = row[limb_col(WORD_W, limb)] + carry_out * two16;
-        builder.assert_zero(selector.clone() * (sum - expected));
-        carry_in = carry_out.into();
-    }
-}
-
-pub(super) fn constrain_private_sk_from_derive_final<AB: AirBuilder<F = KoalaBear>>(
-    builder: &mut AB,
-    row: &[AB::Var],
-    prep_row: &[AB::Var],
-    selector: AB::Expr,
-) {
-    let two16 = KoalaBear::from_u32(1 << 16);
-    for (word_idx, carry_base) in [
-        (0_usize, super::columns::CARRY_T1_BASE),
-        (1_usize, super::columns::CARRY_T2_BASE),
-        (2_usize, super::columns::CARRY_A_BASE),
-        (3_usize, super::columns::CARRY_E_BASE),
-    ] {
-        let mut carry_in = AB::Expr::ZERO;
-        for limb in 0..LIMBS_PER_WORD {
-            let carry_out = row[carry_base + limb];
-            constrain_carry_max::<AB>(builder, row, carry_base + limb, 1);
-            let sum = row[limb_col(WORD_A + word_idx, limb)]
-                + prep_row[limb_col(WORD_A + word_idx, limb)]
-                + carry_in;
-            let expected = row[private_sk_limb_col(word_idx, limb)] + carry_out * two16;
-            builder.assert_zero(selector.clone() * (sum - expected));
-            carry_in = carry_out.into();
-        }
-    }
-}
-
-pub(super) fn constrain_carry_max<AB: AirBuilder<F = KoalaBear>>(
-    builder: &mut AB,
-    row: &[AB::Var],
-    carry_col: usize,
-    max: u32,
-) {
-    let width = carry_bit_width(carry_col);
-    let mut packed = AB::Expr::ZERO;
-    for bit in 0..width {
-        let b = row[carry_bit_col(carry_col, bit)];
-        builder.assert_bool(b);
-        packed += b * KoalaBear::from_u32(1 << bit);
-    }
-    builder.assert_eq(row[carry_col], packed);
-
-    match max {
-        1 => {}
-        3 => {}
-        4 => {
-            let b0 = row[carry_bit_col(carry_col, 0)];
-            let b1 = row[carry_bit_col(carry_col, 1)];
-            let b2 = row[carry_bit_col(carry_col, 2)];
-            builder.assert_zero(b2 * (b1 + b0));
-        }
-        _ => unreachable!("unsupported carry bound"),
-    }
-}
-
-pub(super) fn pack_bits<AB: AirBuilder<F = KoalaBear>>(
+/// Limb `limb` of the word whose 64 bit columns start at `bit_base`.
+pub(super) fn limb_from_bits<AB: AirBuilder<F = KoalaBear>>(
     row: &[AB::Var],
     bit_base: usize,
+    limb: usize,
 ) -> AB::Expr {
-    let mut acc = AB::Expr::ZERO;
-    for i in (0..64).rev() {
-        acc = acc * KoalaBear::TWO + row[bit_base + i];
-    }
-    acc
+    pack_limb::<AB>(|i| row[bit_base + limb * LIMB_BITS + i].into())
 }
 
-pub(super) fn xor2_expr<AB: AirBuilder<F = KoalaBear>>(x: AB::Expr, y: AB::Expr) -> AB::Expr {
-    x.clone() + y.clone() - (x * y) * KoalaBear::TWO
-}
-
-pub(super) fn xor3_expr<AB: AirBuilder<F = KoalaBear>>(
-    x: AB::Expr,
-    y: AB::Expr,
-    z: AB::Expr,
+/// Limb `limb` of working variable `word` (0 = `a` … 7 = `h`).
+pub(super) fn state_limb<AB: AirBuilder<F = KoalaBear>>(
+    row: &[AB::Var],
+    word: usize,
+    limb: usize,
 ) -> AB::Expr {
-    xor2_expr::<AB>(xor2_expr::<AB>(x, y), z)
-}
-
-fn pack_small_sigma0_limb<B: AirBuilder<F = KoalaBear>>(row: &[B::Var], limb: usize) -> B::Expr {
-    let mut out = B::Expr::ZERO;
-    for bit in 0..16 {
-        let b = small_sigma0_bit::<B>(row, limb * 16 + bit);
-        out += b * KoalaBear::from_u32(1 << bit);
+    match STATE_WORDS[word] {
+        StateWord::Bits(bit_base) => limb_from_bits::<AB>(row, bit_base, limb),
+        StateWord::Limbs(limb_word) => row[limb_col(limb_word, limb)].into(),
     }
-    out
 }
 
-fn pack_small_sigma1_limb<B: AirBuilder<F = KoalaBear>>(row: &[B::Var], limb: usize) -> B::Expr {
-    let mut out = B::Expr::ZERO;
-    for bit in 0..16 {
-        let b = small_sigma1_bit::<B>(row, limb * 16 + bit);
-        out += b * KoalaBear::from_u32(1 << bit);
+/// Limb `limb` of a sigma function of the word whose bit columns start at `bit_base`.
+pub(super) fn sigma_limb<AB: AirBuilder<F = KoalaBear>>(
+    row: &[AB::Var],
+    bit_base: usize,
+    terms: [SigmaTerm; 3],
+    limb: usize,
+) -> AB::Expr {
+    pack_limb::<AB>(|i| {
+        let bit = limb * LIMB_BITS + i;
+        let [x, y, z] = terms.map(|term| match term {
+            SigmaTerm::Rotr(n) => row[bit_base + (bit + n) % WORD_BITS].into(),
+            SigmaTerm::Shr(n) if bit + n < WORD_BITS => row[bit_base + bit + n].into(),
+            SigmaTerm::Shr(_) => AB::Expr::ZERO,
+        });
+        xor(xor(x, y), z)
+    })
+}
+
+/// Limb `limb` of `Maj(a, b, c)`, where each word is given as a row and its first bit column.
+pub(super) fn maj_limb<AB: AirBuilder<F = KoalaBear>>(
+    [a, b, c]: [(&[AB::Var], usize); 3],
+    limb: usize,
+) -> AB::Expr {
+    pack_limb::<AB>(|i| {
+        let bit = limb * LIMB_BITS + i;
+        let [a, b, c] = [a, b, c].map(|(row, bit_base)| row[bit_base + bit]);
+        a * b + a * c + b * c - a * b * c * KoalaBear::TWO
+    })
+}
+
+/// Limb `limb` of `Ch(e, f, g)`, where each word is given as a row and its first bit column.
+pub(super) fn ch_limb<AB: AirBuilder<F = KoalaBear>>(
+    [e, f, g]: [(&[AB::Var], usize); 3],
+    limb: usize,
+) -> AB::Expr {
+    pack_limb::<AB>(|i| {
+        let bit = limb * LIMB_BITS + i;
+        let [e, f, g] = [e, f, g].map(|(row, bit_base)| row[bit_base + bit]);
+        e * f + (AB::Expr::ONE - e) * g
+    })
+}
+
+/// The carry out of limb `limb`, read from `width` carry-bit columns per limb.
+pub(super) fn carry<AB: AirBuilder<F = KoalaBear>>(
+    row: &[AB::Var],
+    carry_bit_base: usize,
+    width: usize,
+    limb: usize,
+) -> AB::Expr {
+    let mut carry = AB::Expr::ZERO;
+    for i in 0..width {
+        carry += row[carry_bit_base + limb * width + i] * KoalaBear::from_u32(1 << i);
     }
-    out
+    carry
 }
 
-fn small_sigma0_bit<B: AirBuilder<F = KoalaBear>>(row: &[B::Var], bit: usize) -> B::Expr {
-    xor3_expr::<B>(
-        lag_bit_expr::<B>(row, 14, (bit + 1) % 64),
-        lag_bit_expr::<B>(row, 14, (bit + 8) % 64),
-        if bit + 7 < 64 {
-            lag_bit_expr::<B>(row, 14, bit + 7)
-        } else {
-            B::Expr::ZERO
-        },
-    )
-}
-
-fn small_sigma1_bit<B: AirBuilder<F = KoalaBear>>(row: &[B::Var], bit: usize) -> B::Expr {
-    xor3_expr::<B>(
-        lag_bit_expr::<B>(row, 1, (bit + 19) % 64),
-        lag_bit_expr::<B>(row, 1, (bit + 61) % 64),
-        if bit + 6 < 64 {
-            lag_bit_expr::<B>(row, 1, bit + 6)
-        } else {
-            B::Expr::ZERO
-        },
-    )
-}
-
-fn lag_bit_expr<B: AirBuilder<F = KoalaBear>>(row: &[B::Var], lag: usize, bit: usize) -> B::Expr {
-    let base = match lag {
-        1 => LAG1_BIT_BASE,
-        14 => LAG14_BIT_BASE,
-        _ => unreachable!("only lag=1 and lag=14 are bit-addressed in schedule sigmas"),
-    };
-    row[base + bit].into()
+/// `x ⊕ y` for expressions that are bits.
+fn xor<E: PrimeCharacteristicRing>(x: E, y: E) -> E {
+    x.clone() + y.clone() - (x * y).double()
 }
