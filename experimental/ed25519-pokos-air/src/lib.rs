@@ -74,7 +74,7 @@ use p3_koala_bear::KoalaBear;
 use columns::*;
 use constraints::*;
 use scalar_mul::PERIODIC_WIDTH;
-use scalar_mul_constraints::{PUBLIC_KEY_VALUES, eval_scalar_mul};
+use scalar_mul_constraints::{PUBLIC_KEY_VALUES, eval_scalar_mul_section};
 use sha512::constants::INITIAL_STATE;
 use sha512::ops::{ch, maj};
 
@@ -222,29 +222,72 @@ impl<AB: AirBuilder<F = KoalaBear>> Air<AB> for SeedChainConstraints {
     }
 }
 
+/// The sections the constraints are evaluated in, in the order they are folded.
+///
+/// A section is a group of constraints that [`eval_section`] adds on its own.  Every section
+/// reads only the cells and selectors it needs, so the evaluation takes little stack and
+/// little memory, and a verifier can spread it over several runs: evaluating the sections
+/// one after the other adds exactly the constraints of [`eval`], in the same order.
+pub const EVAL_SECTIONS: usize = 9 + scalar_mul_constraints::SCALAR_MUL_SECTIONS;
+
 /// Adds every constraint of the seed-chain AIR to `builder`.
 pub fn eval<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
-    let main = builder.main();
-    let periodic: [AB::Expr; PERIODIC_WIDTH] =
-        core::array::from_fn(|i| builder.periodic_values()[i].into());
-    let sel = |col: usize| periodic[col].clone();
-    let local = main.current_slice();
-    let next = main.next_slice();
-    let two16 = limb_modulus();
+    for section in 0..EVAL_SECTIONS {
+        eval_section(builder, section);
+    }
+}
 
-    // Every bit column holds a bit, on every row.  The carry-bit columns do so on the
-    // SHA-512 rows only: the scalar multiplication keeps registers there.
+/// Adds the constraints of one section, `section < EVAL_SECTIONS`, to `builder`.
+///
+/// # Panics
+///
+/// If `section` is out of range.
+pub fn eval_section<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB, section: usize) {
+    match section {
+        0 => eval_bits(builder),
+        1 => eval_block_start(builder),
+        2 => eval_commit_final(builder),
+        3 => eval_block_words(builder),
+        4 => eval_round(builder),
+        5 => eval_round_shifts(builder),
+        6 => eval_schedule(builder),
+        7 => eval_schedule_carries(builder),
+        8 => eval_payload(builder),
+        _ => {
+            let public_key: [AB::PublicVar; PUBLIC_KEY_VALUES] =
+                core::array::from_fn(|i| builder.public_values()[DIGEST_LIMBS + i]);
+            eval_scalar_mul_section(builder, section - 9, &public_key);
+        }
+    }
+}
+
+/// Periodic column `col` of the row, as an expression.
+fn sel<AB: AirBuilder<F = KoalaBear>>(builder: &AB, col: usize) -> AB::Expr {
+    builder.periodic_values()[col].into()
+}
+
+/// Every bit column holds a bit, on every row.  The carry-bit columns do so on the
+/// SHA-512 rows only: the scalar multiplication keeps registers there.
+#[inline(never)]
+fn eval_bits<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
     for &bit in &local[BIT_A_BASE..LIMB_BASE] {
         builder.assert_bool(bit);
     }
     for &bit in &local[CARRY_BIT_BASE..PAYLOAD_BASE] {
         builder
-            .when(sel(PERIODIC_SHA_ROW_SELECTOR))
+            .when(sel(builder, PERIODIC_SHA_ROW_SELECTOR))
             .assert_bool(bit);
     }
+}
 
-    // A segment starts from the SHA-512 initial state.
-    let mut block_start = builder.when(sel(PERIODIC_BLOCK_START_SELECTOR));
+/// A segment starts from the SHA-512 initial state.
+#[inline(never)]
+fn eval_block_start<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
+    let mut block_start = builder.when(sel(builder, PERIODIC_BLOCK_START_SELECTOR));
     let [a, b, c, _, e, f, g, _] = INITIAL_STATE;
     for limb in 0..LIMBS_PER_WORD {
         for (word, initial) in INITIAL_STATE.into_iter().enumerate() {
@@ -262,33 +305,52 @@ pub fn eval<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
             word_limbs(ch(e, f, g))[limb],
         );
     }
+}
 
-    // The final state of the commit segment is public.
-    let public: [AB::PublicVar; PUBLIC_VALUE_COUNT] =
+/// The final state of the commit segment is public.
+#[inline(never)]
+fn eval_commit_final<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
+    let public: [AB::PublicVar; DIGEST_LIMBS] =
         core::array::from_fn(|i| builder.public_values()[i]);
-    let (commit_public, public_key) = public.split_at(DIGEST_LIMBS);
-    let mut commit_final = builder.when(sel(PERIODIC_COMMIT_FINAL_SELECTOR));
-    for (i, &value) in commit_public.iter().enumerate() {
+    let mut commit_final = builder.when(sel(builder, PERIODIC_COMMIT_FINAL_SELECTOR));
+    for (i, &value) in public.iter().enumerate() {
         let (word, limb) = (i / LIMBS_PER_WORD, i % LIMBS_PER_WORD);
         commit_final.assert_eq(value, state_limb::<AB>(local, word, limb));
     }
+}
 
-    // The first 16 message words come from the block: public constants, except the
-    // four payload words, which come from the payload register.
+/// The first 16 message words come from the block: public constants, except the
+/// four payload words, which come from the payload register.
+#[inline(never)]
+fn eval_block_words<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
     for limb in 0..LIMBS_PER_WORD {
         let word_limb = limb_from_bits::<AB>(local, BIT_W_BASE, limb);
+        let fixed_word = sel(builder, PERIODIC_W_BASE + limb);
         builder
-            .when(sel(PERIODIC_FIXED_INIT_W_SELECTOR))
-            .assert_eq(word_limb.clone(), sel(PERIODIC_W_BASE + limb));
+            .when(sel(builder, PERIODIC_FIXED_INIT_W_SELECTOR))
+            .assert_eq(word_limb.clone(), fixed_word);
         for word in 0..PAYLOAD_WORDS {
             builder
-                .when(sel(PERIODIC_PAYLOAD_WORD0_SELECTOR + word))
+                .when(sel(builder, PERIODIC_PAYLOAD_WORD0_SELECTOR + word))
                 .assert_eq(word_limb.clone(), local[payload_col(word, limb)]);
         }
     }
+}
 
-    // One round: the next row holds the state after this row's round.
-    let mut round = builder.when(sel(PERIODIC_ROUND_SELECTOR));
+/// One round: the next row holds the state after this row's round.
+#[inline(never)]
+fn eval_round<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
+    let next = main.next_slice();
+    let two16 = limb_modulus();
+    let k: [AB::Expr; LIMBS_PER_WORD] =
+        core::array::from_fn(|limb| sel(builder, PERIODIC_K_BASE + limb));
+    let mut round = builder.when(sel(builder, PERIODIC_ROUND_SELECTOR));
     let mut carry_in_a = AB::Expr::ZERO;
     let mut carry_in_e = AB::Expr::ZERO;
     for limb in 0..LIMBS_PER_WORD {
@@ -297,7 +359,7 @@ pub fn eval<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
         let t1 = local[limb_col(LIMB_H, limb)]
             + sigma_limb::<AB>(local, BIT_E_BASE, BIG_SIGMA1, limb)
             + local[limb_col(LIMB_CH, limb)]
-            + sel(PERIODIC_K_BASE + limb)
+            + k[limb].clone()
             + word_limb.clone();
 
         // e' = d + T1 and a' = T1 + Σ0(a) + Maj(a, b, c), both modulo 2⁶⁴.
@@ -359,36 +421,70 @@ pub fn eval<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
             round.assert_eq(next[sched_col(stage, limb)], carried + taken_in);
         }
     }
-    // b' = a and f' = e, bit by bit.
+}
+
+/// On a round row, `b' = a` and `f' = e`, bit by bit.
+///
+/// This is the tail of the round constraints, folded after [`eval_round`].
+#[inline(never)]
+fn eval_round_shifts<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
+    let next = main.next_slice();
+    let mut round = builder.when(sel(builder, PERIODIC_ROUND_SELECTOR));
     for bit in 0..WORD_BITS {
         round.assert_eq(next[BIT_B_BASE + bit], local[BIT_A_BASE + bit]);
         round.assert_eq(next[BIT_F_BASE + bit], local[BIT_E_BASE + bit]);
     }
+}
 
-    // Past the block words, the next row's W is the last pipeline stage modulo 2⁶⁴.
+/// Past the block words, the next row's W is the last pipeline stage modulo 2⁶⁴.
+#[inline(never)]
+fn eval_schedule<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
+    let next = main.next_slice();
+    let two16 = limb_modulus();
     let mut carry_in = AB::Expr::ZERO;
     for limb in 0..LIMBS_PER_WORD {
         let carry_out = carry::<AB>(local, CARRY_SCHED_BIT_BASE, SCHED_CARRY_BITS, limb);
-        builder.when(sel(PERIODIC_SCHEDULE_SELECTOR)).assert_eq(
-            limb_from_bits::<AB>(next, BIT_W_BASE, limb) + carry_out.clone() * two16,
-            local[sched_col(SCHED_STAGES - 1, limb)] + carry_in,
-        );
+        builder
+            .when(sel(builder, PERIODIC_SCHEDULE_SELECTOR))
+            .assert_eq(
+                limb_from_bits::<AB>(next, BIT_W_BASE, limb) + carry_out.clone() * two16,
+                local[sched_col(SCHED_STAGES - 1, limb)] + carry_in,
+            );
         carry_in = carry_out;
     }
-    // On the other SHA-512 rows the schedule carries have nothing to carry.
+}
+
+/// On the other SHA-512 rows the schedule carries have nothing to carry.
+#[inline(never)]
+fn eval_schedule_carries<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
     for &bit in &local[CARRY_SCHED_BIT_BASE..PAYLOAD_BASE] {
         builder
-            .when(sel(PERIODIC_SHA_ROW_SELECTOR) - sel(PERIODIC_SCHEDULE_SELECTOR))
+            .when(
+                sel(builder, PERIODIC_SHA_ROW_SELECTOR) - sel(builder, PERIODIC_SCHEDULE_SELECTOR),
+            )
             .assert_zero(bit);
     }
+}
 
-    // The payload register keeps its value from row to row, except after the final
-    // row of the key-expansion segment, where it is reloaded with the scalar: the first
-    // four words of that segment's digest, i.e. its final state plus the initial state
-    // modulo 2⁶⁴.  The register is 16-bit limbs wherever it matters: the payload rows
-    // equate the seed with limbs packed from bits, and the scalar multiplication
-    // assembles each limb of the scalar from four windows.
-    let reload = sel(PERIODIC_EXPAND_FINAL_SELECTOR);
+/// The payload register keeps its value from row to row, except after the final
+/// row of the key-expansion segment, where it is reloaded with the scalar: the first
+/// four words of that segment's digest, i.e. its final state plus the initial state
+/// modulo 2⁶⁴.  The register is 16-bit limbs wherever it matters: the payload rows
+/// equate the seed with limbs packed from bits, and the scalar multiplication
+/// assembles each limb of the scalar from four windows.
+#[inline(never)]
+fn eval_payload<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
+    let main = builder.main();
+    let local = main.current_slice();
+    let next = main.next_slice();
+    let two16 = limb_modulus();
+    let reload = sel(builder, PERIODIC_EXPAND_FINAL_SELECTOR);
     for word in 0..PAYLOAD_WORDS {
         let mut carry_in = AB::Expr::ZERO;
         for (limb, initial) in word_limbs(INITIAL_STATE[word]).into_iter().enumerate() {
@@ -408,6 +504,4 @@ pub fn eval<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
             carry_in = carry_out;
         }
     }
-
-    eval_scalar_mul(builder, local, next, &periodic, public_key);
 }
