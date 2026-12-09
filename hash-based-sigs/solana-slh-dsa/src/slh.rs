@@ -553,7 +553,6 @@ impl<S: Hasher<N>, const N: usize, const H: usize, const D: usize, const A: usiz
         for chains in layer_chains.iter_mut() {
             crate::secret::wipe_nodes(chains.as_flattened_mut());
         }
-        debug_assert_eq!(layer_root[D - 1], *pk_root);
     }
 
     /// Algorithm 20 on an already-assembled `M'`.

@@ -27,6 +27,9 @@ pub enum Error {
     InvalidLength,
     /// The system random number generator failed.
     Rng,
+    /// A freshly produced signature did not verify (a fault, or a signing key whose `PK.root`
+    /// does not match its seeds).
+    SelfCheckFailed,
 }
 
 impl core::fmt::Display for Error {
@@ -35,6 +38,7 @@ impl core::fmt::Display for Error {
             Error::ContextTooLong => "context longer than 255 bytes",
             Error::InvalidLength => "invalid length",
             Error::Rng => "random number generator failure",
+            Error::SelfCheckFailed => "signature failed its self-check",
         })
     }
 }
@@ -166,6 +170,26 @@ impl<P: ParamSet> SigningKey<P> {
         Ok(P::sign_internal(&self.bytes, &[&hdr, ctx, msg], opt_rand, threads))
     }
 
+    /// Like [`Self::sign_with_randomness_mt`] but verifies the signature before returning it.
+    ///
+    /// Hash-based signatures are vulnerable to fault attacks (one wrong subtree in a signature can
+    /// leak enough to forge), so a signer exposed to such faults should use this. Verification costs
+    /// a small fraction of signing.
+    pub fn sign_checked(
+        &self,
+        msg: &[u8],
+        ctx: &[u8],
+        opt_rand: Option<&[u8]>,
+        threads: usize,
+    ) -> Result<Vec<u8>, Error> {
+        let sig = self.sign_with_randomness_mt(msg, ctx, opt_rand, threads)?;
+        if self.verifying_key().verify(msg, ctx, &sig) {
+            Ok(sig)
+        } else {
+            Err(Error::SelfCheckFailed)
+        }
+    }
+
     /// `hash_slh_sign`.
     pub fn sign_prehash(&self, msg: &[u8], ctx: &[u8], ph: PreHash, opt_rand: Option<&[u8]>) -> Result<Vec<u8>, Error> {
         check_opt_rand::<P>(opt_rand)?;
@@ -262,6 +286,19 @@ mod tests {
         let (sk, _) = keygen_from_seeds::<Sha2_128f>(&[1; 16], &[2; 16], &[3; 16]).unwrap();
         assert_eq!(sk.sign_with_randomness(b"m", b"", Some(&[0; 17])), Err(Error::InvalidLength));
         assert_eq!(sk.sign_internal(b"m", Some(&[])), Err(Error::InvalidLength));
+    }
+
+    #[test]
+    fn sign_checked_detects_mismatched_key() {
+        use crate::*;
+        let (sk, vk) = keygen_from_seeds::<Sha2_128f>(&[1; 16], &[2; 16], &[3; 16]).unwrap();
+        let sig = sk.sign_checked(b"m", b"", None, 2).unwrap();
+        assert!(vk.verify(b"m", b"", &sig));
+        // A corrupted `PK.root` makes every signature invalid.
+        let mut bytes = sk.as_bytes().to_vec();
+        bytes[4 * 16 - 1] ^= 1;
+        let bad = SigningKey::<Sha2_128f>::from_bytes(&bytes).unwrap();
+        assert_eq!(bad.sign_checked(b"m", b"", None, 1), Err(Error::SelfCheckFailed));
     }
 
     #[test]
