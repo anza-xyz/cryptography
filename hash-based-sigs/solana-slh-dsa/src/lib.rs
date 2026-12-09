@@ -302,6 +302,42 @@ mod tests {
         assert_eq!(bad.sign_checked(b"m", b"", None, 1), Err(Error::SelfCheckFailed));
     }
 
+    fn tamper_is_rejected<P: crate::ParamSet>() {
+        use crate::*;
+        let n = P::N;
+        let (sk, vk) = keygen_from_seeds::<P>(&vec![1; n], &vec![2; n], &vec![3; n]).unwrap();
+        let (_, other) = keygen_from_seeds::<P>(&vec![4; n], &vec![5; n], &vec![6; n]).unwrap();
+        let sig = sk.sign_with_randomness(b"msg", b"ctx", None).unwrap();
+        assert!(vk.verify(b"msg", b"ctx", &sig));
+        assert!(!other.verify(b"msg", b"ctx", &sig), "{}: wrong key", P::NAME);
+        assert!(!vk.verify(b"msg", b"cty", &sig), "{}: wrong context", P::NAME);
+        assert!(!vk.verify(b"msg", &[0; 256], &sig), "{}: context too long", P::NAME);
+        assert!(!vk.verify(b"msg", b"ctx", &sig[..sig.len() - 1]), "{}: truncated", P::NAME);
+        assert!(!vk.verify(b"msg", b"ctx", &[&sig[..], &[0]].concat()), "{}: extended", P::NAME);
+        // Flip one bit in every region: R, FORS, and each hypertree layer's WOTS+ and auth path.
+        let mut positions: Vec<usize> = (0..sig.len()).step_by(41).collect();
+        positions.extend([0, n - 1, n, sig.len() - 1]);
+        for pos in positions {
+            let mut bad = sig.clone();
+            bad[pos] ^= 0x80;
+            assert!(!vk.verify(b"msg", b"ctx", &bad), "{}: flip at {pos}", P::NAME);
+        }
+        // The pure and pre-hash domains are separated.
+        let ph = sk.sign_prehash(b"msg", b"ctx", PreHash::Sha256, None).unwrap();
+        assert!(vk.verify_prehash(b"msg", b"ctx", PreHash::Sha256, &ph));
+        assert!(!vk.verify_prehash(b"msg", b"ctx", PreHash::Sha512, &ph), "{}: prehash id", P::NAME);
+        assert!(!vk.verify(b"msg", b"ctx", &ph), "{}: prehash as pure", P::NAME);
+    }
+
+    #[test]
+    fn tampered_signatures_are_rejected() {
+        use crate::*;
+        tamper_is_rejected::<Sha2_128f>();
+        tamper_is_rejected::<Shake_128f>();
+        tamper_is_rejected::<Sha2_192f>();
+        tamper_is_rejected::<Shake_256f>();
+    }
+
     #[test]
     fn batch_verify_flags_bad_signatures() {
         use crate::*;
