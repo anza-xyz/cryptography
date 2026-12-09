@@ -213,3 +213,30 @@ jobs:
 
       - name: Test
         run: cargo test -p solana-ed25519 --target wasm32-wasip1 --lib --tests
+
+  # SLH_REQUIRE_HW=1 fails the run if a SIMD/hardware hash kernel is missing or
+  # failed its self-test, so a silent fallback to portable code is noticed.
+  slh-dsa-hw-tests:
+    name: slh-dsa hardware backends (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test
+        env:
+          SLH_REQUIRE_HW: "1"
+        run: cargo test --release -p solana-slh-dsa
