@@ -4,11 +4,23 @@
 //! into `tests/kat/data` (git-ignored). A download failure fails the test.
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use solana_slh_dsa::*;
 use std::path::PathBuf;
 use std::process::Command;
 
-const BASE: &str = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files";
+/// ACVP-Server commit the vectors are taken from. Files are checked against `SHA256` below, so a
+/// changed or tampered download fails instead of silently changing what is tested.
+const COMMIT: &str = "c719d09ba78c58c8a2083f0967c23fafb2e088bc";
+const BASE: &str = "https://raw.githubusercontent.com/usnistgov/ACVP-Server";
+const SHA256: [(&str, &str); 6] = [
+    ("keyGen-expectedResults", "d3f5ba0b5e729b1dfe7907ef8fd600b6318e98c2879baec73dbad8c1e55ad092"),
+    ("keyGen-prompt", "20a6614abc77fb6e9a6046727e07eddcd1d49bfad6d9b2cd6b8f01b5e05c2dc6"),
+    ("sigGen-expectedResults", "4e0954ddcb751fd081ac46dcf96333cffb628ac6d1fcf1302804cd685b5cdeaf"),
+    ("sigGen-prompt", "b261941fdb250fa3f8613a1109b344d40fc96907afc327b0517780b387d4ed8a"),
+    ("sigVer-expectedResults", "f7a5744806df55bd603fbefc637f438756246f963cd5160c5596ec3c7919d3fe"),
+    ("sigVer-prompt", "42c00dcb860901b310ab6b3b3e25c6cb18d473306cb6a173a8675e93c88245ad"),
+];
 
 fn load(op: &str, kind: &str) -> Value {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/kat/data");
@@ -17,12 +29,15 @@ fn load(op: &str, kind: &str) -> Value {
     let path = dir.join(&name);
     if !path.exists() {
         let tmp = dir.join(format!("{name}.{}.part", std::process::id()));
-        let url = format!("{BASE}/SLH-DSA-{op}-FIPS205/{kind}.json");
+        let url = format!("{BASE}/{COMMIT}/gen-val/json-files/SLH-DSA-{op}-FIPS205/{kind}.json");
         let ok = Command::new("curl").args(["-sfL", "-o"]).arg(&tmp).arg(&url).status().is_ok_and(|s| s.success());
         assert!(ok, "failed to download {url}");
         std::fs::rename(&tmp, &path).unwrap();
     }
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    let bytes = std::fs::read(path).unwrap();
+    let want = SHA256.iter().find(|(k, _)| *k == format!("{op}-{kind}")).unwrap().1;
+    assert_eq!(hex::encode(Sha256::digest(&bytes)), want, "{name} does not match the pinned vectors; delete it");
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 fn hx(v: &Value, key: &str) -> Vec<u8> {
