@@ -76,7 +76,7 @@ mod tests {
         let mut columns = vec![vec![KoalaBear::ZERO; TRACE_ROWS]; PERIODIC_WIDTH];
         let count = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
         let (sparse, table) = bytes[4..].split_at(count * 8);
-        for entry in sparse.chunks_exact(8) {
+        for entry in sparse.as_chunks::<8>().0 {
             let col = u16::from_le_bytes([entry[0], entry[1]]) as usize;
             let row = u16::from_le_bytes([entry[2], entry[3]]) as usize;
             let value = u32::from_le_bytes(entry[4..8].try_into().unwrap());
