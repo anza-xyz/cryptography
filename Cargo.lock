@@ -2232,6 +2232,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-mldsa-frost"
+version = "0.1.0"
+dependencies = [
+ "ml-dsa",
+ "rand_chacha",
+ "rand_core 0.6.4",
+ "solana-mldsa-ring",
+ "solana-tsig-core",
+ "thiserror 2.0.18",
+ "zeroize",
+]
+
+[[package]]
 name = "solana-mldsa-ring"
 version = "0.1.0"
 dependencies = [

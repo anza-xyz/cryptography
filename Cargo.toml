@@ -10,6 +10,7 @@ members = [
     "syscall/curve25519-syscall",
     "threshold/solana-tsig-core",
     "threshold/solana-mldsa-ring",
+    "threshold/solana-mldsa-frost",
 ]
 resolver = "2"
 
