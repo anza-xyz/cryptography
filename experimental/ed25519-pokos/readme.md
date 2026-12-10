@@ -38,8 +38,9 @@ does not verify under another.  The derivation chain does not use it.
 The context says what the proof authorizes.  Without it, anyone who sees a
 proof could replay it for a purpose of their own.  It is a placeholder for now:
 the crate treats the bytes as opaque.  It is meant to hold a hash of the
-post-quantum public key that takes over the account.  A verifier must check
-that the context of a proof is the one it expects.
+post-quantum public key that takes over the account.  The caller passes the
+expected context to `verify_pokos`, which rejects a proof bound to any other
+context with `ContextMismatch`.
 
 ## Proving the public key
 

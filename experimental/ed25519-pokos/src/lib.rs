@@ -99,7 +99,8 @@ pub struct SeedChainStatement {
     pub commit_of_seed: DigestBytes,
     /// The Ed25519 public key whose secret key is the seed.
     pub public_key: PublicKeyBytes,
-    /// What the proof is bound to.  The verifier must check that it is the expected one.
+    /// What the proof is bound to.  The caller passes the expected context to
+    /// [`verify_pokos`], which rejects the proof if this one differs.
     pub context: Context,
 }
 
