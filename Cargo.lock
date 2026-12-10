@@ -2124,6 +2124,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-tsig-core"
+version = "0.1.0"
+dependencies = [
+ "rand_core 0.6.4",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "spin"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

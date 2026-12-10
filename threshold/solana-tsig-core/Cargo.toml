@@ -1,0 +1,14 @@
+[package]
+name = "solana-tsig-core"
+version = "0.1.0"
+edition = "2024"
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+description = "Scheme-agnostic interface for round-based threshold signatures"
+
+[dependencies]
+thiserror = "2"
+rand_core = "0.6"
