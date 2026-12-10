@@ -69,7 +69,7 @@ Message sizes per signer per execution are `K * k * 256 * 3` bytes for the revea
 **Dealer** ([`dealer_keygen`](../solana-mldsa-frost/src/keys.rs), Fig. 5): one party samples every `s_I` and `rho`, computes the public key and
 distributes the shares. The dealer learns the whole key.
 
-**DKG** ([`dkg`](../solana-mldsa-frost/src/dkg.rs), Appendix D, Fig. 13): no party learns more than its shares.
+**DKG** ([`dkg`](../solana-mldsa-frost/src/dkg/mod.rs), Appendix D, Fig. 13): no party learns more than its shares.
 The lowest-indexed member (the *leader*) of each set `S` samples a seed `K_S` and sends it privately to the other members.
 Every party commits to and then reveals a random `r_i`; `R = r_1 || ... || r_N` fixes `rho = H(R)` and the secrets
 `s_S = H(S, K_S, R)`. Each leader commits to and then reveals `t_S = [A | I] s_S`; members re-derive `t_S` and check the commitment.
