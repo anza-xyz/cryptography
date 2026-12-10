@@ -6,7 +6,6 @@
 //!
 //! Run with `cargo run --release -p solana-mldsa-frost --example networked_signing`.
 
-use rand_core::OsRng;
 use solana_mldsa_frost::{
     Commit, KeyShare, Message, MlDsaFrost, PublicKey, Response, Reveal, ThresholdParams,
     dealer_keygen,
@@ -44,7 +43,7 @@ impl Signer {
 
     /// Round 1: returns the commitment to broadcast.
     fn round1(&mut self) -> Result<Vec<u8>, Error> {
-        let (state, commit) = MlDsaFrost::round1(&self.params, &self.share, &mut OsRng)?;
+        let (state, commit) = MlDsaFrost::round1(&self.params, &self.share, &mut rand::rng())?;
         self.session = Session::AfterRound1(state);
         Ok(commit.to_bytes())
     }
@@ -119,7 +118,7 @@ fn execute(
 
 fn main() -> Result<(), Error> {
     let params = ThresholdParams::preset(Level::MlDsa44, 2, 3)?;
-    let (pk, shares) = dealer_keygen(&params, &mut OsRng)?;
+    let (pk, shares) = dealer_keygen(&params, &mut rand::rng())?;
 
     // Each signer starts from its stored key share (encrypt this at rest in a real system).
     let stored: Vec<_> = shares.iter().map(|s| s.to_bytes()).collect();

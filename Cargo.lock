@@ -1855,7 +1855,7 @@ version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22f6172bdec972074665ed81ed53b71da00bfc44b65a753cfde883ec4c702a1a"
 dependencies = [
- "rand_chacha",
+ "rand_chacha 0.3.1",
  "rand_core 0.6.4",
 ]
 
@@ -1878,6 +1878,16 @@ checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
 dependencies = [
  "ppv-lite86",
  "rand_core 0.6.4",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -2236,8 +2246,9 @@ name = "solana-mldsa-frost"
 version = "0.1.0"
 dependencies = [
  "ml-dsa",
- "rand_chacha",
- "rand_core 0.6.4",
+ "rand 0.10.2",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
  "solana-mldsa-ring",
  "solana-tsig-core",
  "thiserror 2.0.18",
@@ -2266,7 +2277,7 @@ dependencies = [
 name = "solana-tsig-core"
 version = "0.1.0"
 dependencies = [
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
  "thiserror 2.0.18",
 ]
 

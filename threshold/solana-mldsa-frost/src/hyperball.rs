@@ -6,7 +6,7 @@
 //! evaluated in exact integer arithmetic on the (integer) response, against a
 //! bound computed once from the parameters.
 
-use rand_core::RngCore;
+use rand_core::Rng;
 use solana_mldsa_ring::{N, Poly, PolyVec};
 use zeroize::Zeroizing;
 
@@ -14,12 +14,12 @@ use crate::ctmath::{exp_small, ln_unit, round_to_i32, rsqrt, sin_cos_turns, sqrt
 use crate::params::ThresholdParams;
 
 /// Uniform sample in `(0, 1]` with 53 bits of resolution.
-fn unit_open_closed(rng: &mut dyn RngCore) -> f64 {
+fn unit_open_closed(rng: &mut dyn Rng) -> f64 {
     ((rng.next_u64() >> 11) + 1) as f64 * (1.0 / (1u64 << 53) as f64)
 }
 
 /// Standard normal samples (Box-Muller), `len` of them.
-fn gaussians(rng: &mut dyn RngCore, len: usize) -> Zeroizing<Vec<f64>> {
+fn gaussians(rng: &mut dyn Rng, len: usize) -> Zeroizing<Vec<f64>> {
     let mut out = Zeroizing::new(Vec::with_capacity(len + 1));
     while out.len() < len {
         let (u1, u2) = (unit_open_closed(rng), unit_open_closed(rng));
@@ -34,7 +34,7 @@ fn gaussians(rng: &mut dyn RngCore, len: usize) -> Zeroizing<Vec<f64>> {
 
 /// A point uniform in the `dim`-dimensional ball of the given radius.
 /// The point is signing randomness, so it is wiped on drop.
-pub fn sample_ball(rng: &mut dyn RngCore, dim: usize, radius: f64) -> Zeroizing<Vec<f64>> {
+pub fn sample_ball(rng: &mut dyn Rng, dim: usize, radius: f64) -> Zeroizing<Vec<f64>> {
     let mut g = gaussians(rng, dim);
     let norm_sq = g.iter().map(|x| x * x).sum::<f64>();
     // radius * u^(1/dim) / norm, as exp(ln(u) / dim) * rsqrt(norm^2); `dim` is public.
@@ -46,7 +46,7 @@ pub fn sample_ball(rng: &mut dyn RngCore, dim: usize, radius: f64) -> Zeroizing<
 
 /// Sample one signing randomness `r_i = round((nu * x1, x2))` with `x` uniform in the ball of
 /// radius `r'`, as a `(l + k)`-vector of integer polynomials (`chi_r` in the paper).
-pub fn sample_randomness(rng: &mut dyn RngCore, params: &ThresholdParams) -> PolyVec {
+pub fn sample_randomness(rng: &mut dyn Rng, params: &ThresholdParams) -> PolyVec {
     let mldsa = params.mldsa();
     let x = sample_ball(rng, mldsa.rand_dim(), params.r_prime);
     let mut polys = Vec::with_capacity(mldsa.l + mldsa.k);

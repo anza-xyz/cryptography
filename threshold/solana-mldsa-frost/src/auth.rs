@@ -1,7 +1,7 @@
 //! Long-term party identities used to authenticate the DKG transcript.
 
 use ml_dsa::{EncodedVerifyingKey, KeyInit, Keypair, MlDsa65, Signature, SigningKey, VerifyingKey};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use solana_tsig_core::{Error, PartyId, Result};
 use zeroize::Zeroizing;
 
@@ -26,7 +26,7 @@ pub struct MlDsaAuth {
 }
 
 /// Generate a fresh identity: a 32-byte seed (keep secret) and the encoded verifying key (publish).
-pub fn generate_identity(rng: &mut dyn CryptoRngCore) -> (Zeroizing<[u8; 32]>, Vec<u8>) {
+pub fn generate_identity(rng: &mut dyn CryptoRng) -> (Zeroizing<[u8; 32]>, Vec<u8>) {
     let mut seed = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut *seed);
     let vk = SigningKey::<MlDsa65>::new(&(*seed).into())

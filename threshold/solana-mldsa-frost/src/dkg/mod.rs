@@ -19,7 +19,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use solana_tsig_core::{Broadcast, PartyId, Result};
 
 pub use messages::{Round1Broadcast, Round1Output, Round1Private, Round2Msg, Round3Msg, Round4Msg};
@@ -33,7 +33,7 @@ use crate::params::ThresholdParams;
 pub fn run_local(
     params: &ThresholdParams,
     auths: &[&dyn Authenticator],
-    rng: &mut dyn CryptoRngCore,
+    rng: &mut dyn CryptoRng,
 ) -> Result<(PublicKey, Vec<KeyShare>)> {
     let ids: Vec<PartyId> = (0..params.n as u16).map(PartyId).collect();
     let mut states = Vec::new();

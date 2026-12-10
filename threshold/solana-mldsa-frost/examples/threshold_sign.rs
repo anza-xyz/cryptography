@@ -2,7 +2,6 @@
 //!
 //! Run with `cargo run --release -p solana-mldsa-frost --example threshold_sign`.
 
-use rand_core::OsRng;
 use solana_mldsa_frost::auth::{Authenticator, MlDsaAuth, generate_identity};
 use solana_mldsa_frost::{Message, MlDsaFrost, ThresholdParams, dkg};
 use solana_mldsa_ring::Level;
@@ -10,7 +9,7 @@ use solana_tsig_core::{Error, PartyId, ThresholdScheme, run_local};
 
 fn main() -> Result<(), Error> {
     let params = ThresholdParams::preset(Level::MlDsa44, 2, 3)?;
-    let mut rng = OsRng;
+    let mut rng = rand::rng();
 
     // Each party has a long-term identity key whose public half every other party knows.
     let identities: Vec<_> = (0..params.n).map(|_| generate_identity(&mut rng)).collect();

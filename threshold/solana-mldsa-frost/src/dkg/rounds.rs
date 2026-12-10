@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use solana_mldsa_ring::fips::{shake256, split_power2round};
 use solana_mldsa_ring::sample::expand_a;
 use solana_mldsa_ring::{Matrix, PolyVec};
@@ -84,7 +84,7 @@ pub struct Dkg1 {
 pub fn start(
     params: &ThresholdParams,
     me: PartyId,
-    rng: &mut dyn CryptoRngCore,
+    rng: &mut dyn CryptoRng,
 ) -> Result<(Dkg1, Round1Output)> {
     params.validate()?;
     if me.index() >= params.n {

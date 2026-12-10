@@ -11,4 +11,4 @@ description = "Scheme-agnostic interface for round-based threshold signatures"
 
 [dependencies]
 thiserror.workspace = true
-rand_core = "0.6"
+rand_core.workspace = true

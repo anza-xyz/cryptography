@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use solana_mldsa_ring::encode::{decode_vk, encode_vk};
 use solana_mldsa_ring::fips::{compute_tr, split_power2round};
 use solana_mldsa_ring::sample::{expand_a, rej_bounded_poly};
@@ -241,7 +241,7 @@ pub(crate) fn short_secret_from_seed(seed: &[u8; 64], mldsa: &MlDsaParams) -> Po
     )
 }
 
-fn sample_short_secret(rng: &mut dyn rand_core::RngCore, mldsa: &MlDsaParams) -> PolyVec {
+fn sample_short_secret(rng: &mut dyn rand_core::Rng, mldsa: &MlDsaParams) -> PolyVec {
     let mut seed = [0u8; 64];
     rng.fill_bytes(&mut seed);
     let secret = short_secret_from_seed(&seed, mldsa);
@@ -255,7 +255,7 @@ fn sample_short_secret(rng: &mut dyn rand_core::RngCore, mldsa: &MlDsaParams) ->
 /// and hands each party the secrets of the sets it belongs to.
 pub fn dealer_keygen(
     params: &ThresholdParams,
-    rng: &mut dyn CryptoRngCore,
+    rng: &mut dyn CryptoRng,
 ) -> Result<(PublicKey, Vec<KeyShare>)> {
     params.validate()?;
     let mldsa = params.mldsa();

@@ -14,7 +14,7 @@
 
 mod messages;
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use solana_mldsa_ring::encode::{encode_sig, encode_w1};
 use solana_mldsa_ring::fips::{compute_mu, shake256};
 use solana_mldsa_ring::params::D;
@@ -260,7 +260,7 @@ impl ThresholdScheme for MlDsaFrost {
     fn round1(
         params: &ThresholdParams,
         share: &KeyShare,
-        rng: &mut dyn CryptoRngCore,
+        rng: &mut dyn CryptoRng,
     ) -> Result<(State1, Commit)> {
         params.validate()?;
         if !share.matches(params) {

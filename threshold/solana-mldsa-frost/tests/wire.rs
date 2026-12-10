@@ -4,7 +4,7 @@ mod common;
 
 use common::{run_rounds, sign, verify_with_ml_dsa_44};
 use rand_chacha::ChaCha20Rng;
-use rand_core::{RngCore, SeedableRng};
+use rand_core::{Rng, SeedableRng};
 use solana_mldsa_frost::dkg::{Round1Private, Round2Msg, Round3Msg, Round4Msg};
 use solana_mldsa_frost::{
     Commit, KeyShare, Message, MlDsaFrost, PublicKey, Response, Reveal, ThresholdParams,

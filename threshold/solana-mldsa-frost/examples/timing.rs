@@ -11,7 +11,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use rand_chacha::ChaCha20Rng;
-use rand_core::{Error, RngCore, SeedableRng};
+use rand_core::{Infallible, Rng, SeedableRng, TryRng};
 use solana_mldsa_frost::ThresholdParams;
 use solana_mldsa_frost::hyperball::sample_randomness;
 use solana_mldsa_ring::sample::expand_a;
@@ -29,20 +29,21 @@ impl Replay {
     }
 }
 
-impl RngCore for Replay {
-    fn next_u32(&mut self) -> u32 {
-        self.next_u64() as u32
+impl TryRng for Replay {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        Ok(self.try_next_u64()? as u32)
     }
-    fn next_u64(&mut self) -> u64 {
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
         let w = self.words[self.at % self.words.len()];
         self.at += 1;
-        w
+        Ok(w)
     }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        dest.iter_mut().for_each(|b| *b = self.next_u64() as u8);
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Error> {
-        self.fill_bytes(dest);
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
+        for b in dest {
+            *b = self.try_next_u64()? as u8;
+        }
         Ok(())
     }
 }

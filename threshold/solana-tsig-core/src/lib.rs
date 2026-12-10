@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 
 /// Index of a party, `0..n`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -111,7 +111,7 @@ pub trait ThresholdScheme {
     fn round1(
         params: &Self::Params,
         share: &Self::KeyShare,
-        rng: &mut dyn CryptoRngCore,
+        rng: &mut dyn CryptoRng,
     ) -> Result<(Self::State1, Self::Commit)>;
 
     /// Fix the signer set and message, check the commitments and reveal this party's nonce commitments.
@@ -148,7 +148,7 @@ pub fn run_local<S: ThresholdScheme>(
     pk: &S::PublicKey,
     signers: &[(PartyId, &S::KeyShare)],
     msg: &S::Message,
-    rng: &mut dyn CryptoRngCore,
+    rng: &mut dyn CryptoRng,
 ) -> Result<S::Signature> {
     let ids: Vec<PartyId> = signers.iter().map(|(id, _)| *id).collect();
 

@@ -5,7 +5,7 @@
 //! module estimates `v` by Monte Carlo, modelling each accepted response as uniform in the
 //! target ball, and mirrors the authors' parameter scripts (`params/evaluate_proba.sage`).
 
-use rand_core::RngCore;
+use rand_core::Rng;
 use solana_mldsa_ring::rounding::make_hint;
 use solana_mldsa_ring::sample::sample_in_ball;
 use solana_mldsa_ring::{N, Poly, Q};
@@ -17,7 +17,7 @@ use crate::params::ThresholdParams;
 ///
 /// Checks `|z1|_inf < gamma1 - beta`, `|z2 - c*t0|_inf <= gamma2` and hint weight `<= omega`,
 /// with `t0` uniform and `w` uniform (as in the authors' script).
-pub fn global_pass_rate(params: &ThresholdParams, trials: usize, rng: &mut dyn RngCore) -> f64 {
+pub fn global_pass_rate(params: &ThresholdParams, trials: usize, rng: &mut dyn Rng) -> f64 {
     let mldsa = params.mldsa();
     let split = mldsa.l * N;
     let nu = f64::from(params.nu);
