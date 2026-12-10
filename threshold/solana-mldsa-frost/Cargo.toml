@@ -12,10 +12,10 @@ description = "FROST-style threshold ML-DSA (Celi et al., ePrint 2026/013) produ
 [dependencies]
 solana-tsig-core = { path = "../solana-tsig-core" }
 solana-mldsa-ring = { path = "../solana-mldsa-ring" }
-ml-dsa = { version = "0.1.3", default-features = false, features = ["alloc"] }
+ml-dsa.workspace = true
 rand_core = "0.6"
 zeroize = { workspace = true, features = ["alloc", "derive"] }
-thiserror = "2"
+thiserror.workspace = true
 
 [dev-dependencies]
 rand_chacha = "0.3"

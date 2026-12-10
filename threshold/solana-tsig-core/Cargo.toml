@@ -10,5 +10,5 @@ publish = false
 description = "Scheme-agnostic interface for round-based threshold signatures"
 
 [dependencies]
-thiserror = "2"
+thiserror.workspace = true
 rand_core = "0.6"
