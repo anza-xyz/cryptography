@@ -1,0 +1,22 @@
+[package]
+name = "solana-mldsa-frost"
+version = "0.1.0"
+edition = "2024"
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+description = "FROST-style threshold ML-DSA (Celi et al., ePrint 2026/013) producing FIPS 204 signatures"
+
+[dependencies]
+solana-tsig-core = { path = "../solana-tsig-core" }
+solana-mldsa-ring = { path = "../solana-mldsa-ring" }
+ml-dsa.workspace = true
+rand_core.workspace = true
+zeroize = { workspace = true, features = ["alloc", "derive"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+rand_chacha.workspace = true
