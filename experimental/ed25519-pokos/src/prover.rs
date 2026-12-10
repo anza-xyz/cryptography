@@ -18,7 +18,7 @@ use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
 /// This is the value published as `commit_of_seed` in the [`SeedChainStatement`].
 /// It binds the proof to a specific seed without revealing it.
 pub fn commit_of_seed(seed: &Seed) -> DigestBytes {
-    Sha512::digest(*commit_message(seed)).into()
+    Sha512::digest(commit_message(seed).as_slice()).into()
 }
 
 /// Computes the Ed25519 public key whose secret key is `seed`, as RFC 8032 defines it.

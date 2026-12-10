@@ -118,10 +118,10 @@ pub(crate) fn build_seed_chain_trace(seed: &Seed) -> SeedChainTrace {
 
         match kind {
             SegmentKind::Commit => {
-                commit_public.copy_from_slice(&state_public_values(*final_state))
+                commit_public.copy_from_slice(&state_public_values(&final_state))
             }
             SegmentKind::Expand => {
-                write_feed_forward_carries(&mut segment_rows[FINAL_ROW], *final_state);
+                write_feed_forward_carries(&mut segment_rows[FINAL_ROW], &final_state);
                 for (word, (initial, state)) in payload
                     .iter_mut()
                     .zip(INITIAL_STATE.iter().zip(&*final_state))
@@ -141,7 +141,7 @@ pub(crate) fn build_seed_chain_trace(seed: &Seed) -> SeedChainTrace {
         .as_chunks_mut::<8>()
         .0
         .iter_mut()
-        .zip(*payload)
+        .zip(payload.iter())
     {
         *bytes = word.to_be_bytes();
     }
