@@ -34,7 +34,7 @@ and `combine` does not identify who.
 
 1. **Constant-time scope.** What is made constant time, and what is not:
    - *Constant time by construction:* modular reduction, the NTT, matrix-vector products and ternary products (`solana_mldsa_ring::ct`, Barrett reduction with masks, no division
-     instructions); hyperball sampling of the signing randomness (`ctmath`: fixed-sequence `ln`, `sqrt`, `sin`, `cos`, `exp` and rounding, no system math library, no
+     instructions); hyperball sampling of the signing randomness (`ct_float`: fixed-sequence `ln`, `sqrt`, `sin`, `cos`, `exp` and rounding, no system math library, no
      branches or divisions on secret values); the rejection test (integer arithmetic; its outcome is public by design); SHAKE (from the `sha3` crate).
    - *Not constant time:* the rejection loops of the FIPS 204 secret samplers (`RejBoundedPoly`) that expand secret seeds into short secrets. Their running time reveals how many
      discarded bytes occurred, which is independent of the accepted values; the FIPS 204 reference implementations behave the same way. The long-term identity signatures

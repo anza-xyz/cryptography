@@ -1,6 +1,6 @@
 //! Hyperball sampling and the per-party rejection test (`HRej`, Fig. 4 of the paper).
 //!
-//! Sampling touches secret randomness, so it avoids the system math library: the private `ctmath`
+//! Sampling touches secret randomness, so it avoids the system math library: the private `ct_float`
 //! module supplies branch-free `ln`, `sqrt`, `sin`, `cos`, `exp` and rounding.
 //! Floating point is used only to *sample* the ball. The accept/reject test is
 //! evaluated in exact integer arithmetic on the (integer) response, against a
@@ -10,7 +10,7 @@ use rand_core::Rng;
 use solana_mldsa_ring::{N, Poly, PolyVec};
 use zeroize::Zeroizing;
 
-use crate::ctmath::{exp_small, ln_unit, round_to_i32, rsqrt, sin_cos_turns, sqrt};
+use crate::ct_float::{exp_small, ln_unit, round_to_i32, rsqrt, sin_cos_turns, sqrt};
 use crate::params::ThresholdParams;
 
 /// Uniform sample in `(0, 1]` with 53 bits of resolution.

@@ -85,7 +85,7 @@ inconsistency. Round-1 private messages must be encrypted and authenticated by t
 | `solana-mldsa-frost::keys` | `PublicKey`, `KeyShare` (with storage format), `dealer_keygen`. |
 | `solana-mldsa-frost::dkg` | DKG state machine `start -> Dkg1 -> Dkg2 -> Dkg3 -> Dkg4 -> (PublicKey, KeyShare)` and message types. |
 | `solana-mldsa-frost::rss` | Share sets, leaders, balanced assignment. |
-| `solana-mldsa-frost::hyperball`, `ctmath` | Ball sampling and the rejection test; branch-free `ln`, `sqrt`, `sin`, `cos`, `exp`, rounding. |
+| `solana-mldsa-frost::hyperball`, `ct_float` | Ball sampling and the rejection test; branch-free `ln`, `sqrt`, `sin`, `cos`, `exp`, rounding. |
 | `solana-mldsa-frost::params`, `presets`, `model` | Parameters, paper tables, success-rate model. |
 | `solana-mldsa-frost::verify` | Verification through RustCrypto `ml-dsa`. |
 | `solana-mldsa-ring` | `Poly`, `PolyVec`, `Matrix`, NTT, constant-time reduction (`ct`), samplers, rounding, FIPS 204 encodings, `mu` and `tr`. |

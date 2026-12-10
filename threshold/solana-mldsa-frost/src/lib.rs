@@ -12,7 +12,7 @@
 
 pub mod auth;
 mod codec;
-mod ctmath;
+mod ct_float;
 pub mod dkg;
 pub mod hyperball;
 pub mod keys;
