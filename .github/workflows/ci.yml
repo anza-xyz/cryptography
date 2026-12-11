@@ -45,12 +45,6 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
-      # The unit tests prove under a cheap FRI profile; this one proves and verifies under the
-      # real defaults, which need about 6 GB.
-      - name: Test ed25519-pokos under the default settings
-        if: runner.os == 'Linux'
-        run: cargo test --release -p ed25519-pokos --lib -- --ignored default_settings_round_trip
-
   feature-check:
     runs-on: ubuntu-latest
     steps:

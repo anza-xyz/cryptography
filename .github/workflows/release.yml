@@ -11,7 +11,6 @@ on:
           - ""
           - solana-curve25519-cuda
           - solana-ed25519
-          - ed25519-pokos
           - solana-secp256r1
           - solana-bls12-381-syscall
           - solana-bn254-syscall
