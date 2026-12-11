@@ -2,7 +2,6 @@
 members = [
     "curve25519/curve25519-cuda",
     "curve25519/solana-ed25519",
-    "experimental/ed25519-pokos",
     "secp256r1",
     "syscall/bls12-381-syscall",
     "syscall/bn254-syscall",
@@ -62,7 +61,6 @@ serde = { version = "1.0", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }
 subtle = { version = "2.6.0", default-features = false }
 which = "8.0"
-wincode = { version = "0.6.3", features = ["derive"] }
 zeroize = { version = "1", default-features = false }
 
 [profile.dev]
