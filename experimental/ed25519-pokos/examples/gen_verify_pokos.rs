@@ -2,8 +2,8 @@ use std::error::Error;
 use std::time::Instant;
 
 use ed25519_pokos::{
-    Context, Seed, TRACE_COLS, TRACE_ROWS, deserialize_proof, gen_pokos, serialize_proof,
-    verify_pokos,
+    Context, Seed, TRACE_COLS, TRACE_ROWS, deserialize_proof, gen_pokos, public_key,
+    serialize_proof, verify_pokos,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -17,12 +17,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let proving_time = proving_start.elapsed();
 
     let verification_start = Instant::now();
-    verify_pokos(&proof)?;
+    let expected_key = public_key(&seed);
+    verify_pokos(&proof, &expected_key, &context)?;
     let verification_time = verification_start.elapsed();
 
     let encoded = serialize_proof(&proof);
     let decoded = deserialize_proof(&encoded)?;
-    verify_pokos(&decoded)?;
+    verify_pokos(&decoded, &expected_key, &context)?;
 
     println!("commit_of_seed: {:02x?}", proof.statement.commit_of_seed);
     println!("public_key: {:02x?}", proof.statement.public_key);

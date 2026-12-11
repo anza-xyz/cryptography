@@ -27,7 +27,7 @@ A single Plonky3 STARK proves the whole chain: two SHA-512 compressions, then
 the scalar multiplication on the Ed25519 curve.  The statement is end to end:
 the proof itself binds the seed commitment to the public key, and nothing else
 authenticates it.  A verifier supplies the `public_key` it cares about as a
-public input.
+public input, through `verify_pokos`.
 
 ## Context binding
 
@@ -38,8 +38,9 @@ does not verify under another.  The derivation chain does not use it.
 The context says what the proof authorizes.  Without it, anyone who sees a
 proof could replay it for a purpose of their own.  It is a placeholder for now:
 the crate treats the bytes as opaque.  It is meant to hold a hash of the
-post-quantum public key that takes over the account.  A verifier must check
-that the context of a proof is the one it expects.
+post-quantum public key that takes over the account.  The caller passes the
+expected context to `verify_pokos`, which rejects a proof bound to any other
+context with `ContextMismatch`.
 
 ## Proving the public key
 
@@ -129,12 +130,13 @@ to the crate.
 ## Usage
 
 ```rust
-use ed25519_pokos::{Context, Seed, gen_pokos, verify_pokos, serialize_proof, deserialize_proof};
+use ed25519_pokos::{Context, Seed, gen_pokos, public_key, verify_pokos, serialize_proof, deserialize_proof};
 
 // ── Prover ──────────────────────────────────────────────────────────────────
 let seed: Seed = [7_u8; 32];
 // What the proof authorizes, e.g. a hash of the post-quantum public key.
 let context: Context = [0_u8; 32];
+let expected_key = public_key(&seed); // in practice, known to the verifier already
 let proof = gen_pokos(&seed, context)?;
 
 // Inspect the public statement without running the verifier:
@@ -146,9 +148,8 @@ let proof_bytes = serialize_proof(&proof);
 
 // ── Verifier (can run in a separate process / binary) ─────────────────────
 let proof = deserialize_proof(&proof_bytes)?;
-// Check that `proof.statement.public_key` and `proof.statement.context` are the
-// ones you expect, then:
-verify_pokos(&proof)?;
+// Checks the proof, and that it is for the public key and the context you expect:
+verify_pokos(&proof, &expected_key, &context)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
