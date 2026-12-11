@@ -87,13 +87,13 @@ pub(crate) const DIGEST_LIMBS: usize = 8 * LIMBS_PER_WORD;
 pub(crate) const PUBLIC_VALUE_COUNT: usize = DIGEST_LIMBS + PUBLIC_KEY_VALUES;
 
 /// The public values that bind one pre-feed-forward SHA-512 state.
-pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] {
+pub(crate) fn state_public_values(state: &[u64; 8]) -> [KoalaBear; DIGEST_LIMBS] {
     let mut values = [KoalaBear::ZERO; DIGEST_LIMBS];
     for (limbs, word) in values
         .as_chunks_mut::<LIMBS_PER_WORD>()
         .0
         .iter_mut()
-        .zip(state)
+        .zip(state.iter().copied())
     {
         *limbs = word_limbs(word);
     }
