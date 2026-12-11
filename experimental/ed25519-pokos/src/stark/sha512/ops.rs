@@ -2,7 +2,7 @@
 //!
 //! Each function here corresponds directly to a named operation in FIPS 180-4 §4.1.3.
 //! They operate on bare `u64` values and are used both by the reference SHA-512
-//! implementation ([`crate::sha512::Sha512Circuit`]) and by the AIR trace builder to
+//! implementation ([`compress_block`](super::compress_block)) and by the AIR trace builder to
 //! populate witness columns.
 
 /// SHA-512 Choose function — Ch(x, y, z).
@@ -57,8 +57,10 @@ pub(crate) fn big_sigma1(x: u64) -> u64 {
 /// ```text
 /// σ0(x) = ROTR¹(x) XOR ROTR⁸(x) XOR SHR⁷(x)
 /// ```
-/// Used in the message schedule expansion:
-/// W[i] = σ1(W[i−2]) + W[i−7] + σ0(W[i−15]) + W[i−16]  (for 16 ≤ i < 80)
+/// Used in the message schedule expansion, for 16 ≤ i < 80:
+/// ```text
+/// W[i] = σ1(W[i−2]) + W[i−7] + σ0(W[i−15]) + W[i−16]
+/// ```
 pub(crate) fn small_sigma0(x: u64) -> u64 {
     x.rotate_right(1) ^ x.rotate_right(8) ^ (x >> 7)
 }
@@ -69,8 +71,10 @@ pub(crate) fn small_sigma0(x: u64) -> u64 {
 /// ```text
 /// σ1(x) = ROTR¹⁹(x) XOR ROTR⁶¹(x) XOR SHR⁶(x)
 /// ```
-/// Used in the message schedule expansion:
-/// W[i] = σ1(W[i−2]) + W[i−7] + σ0(W[i−15]) + W[i−16]  (for 16 ≤ i < 80)
+/// Used in the message schedule expansion, for 16 ≤ i < 80:
+/// ```text
+/// W[i] = σ1(W[i−2]) + W[i−7] + σ0(W[i−15]) + W[i−16]
+/// ```
 pub(crate) fn small_sigma1(x: u64) -> u64 {
     x.rotate_right(19) ^ x.rotate_right(61) ^ (x >> 6)
 }

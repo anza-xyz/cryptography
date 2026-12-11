@@ -1,51 +1,40 @@
 //! Verifier-side entry points for the POKOS proof envelope.
 //!
-//! Verification is split into two independent layers, either of which can
-//! reject the proof:
-//!
-//! 1. **STARK verification** — checks the Plonky3 proof against the public
-//!    statement `(commit_of_seed, hash_of_sk)`.  A valid proof guarantees
-//!    that the prover knew a seed that produced both values via the prescribed
-//!    SHA-512 derivation chain.
-//!
-//! 2. **Ed25519 authentication** — checks the signature over the
-//!    `authentication_transcript` against `authentication_key`.  A valid
-//!    signature guarantees that the holder of the Ed25519 key derived from
-//!    `sk_seed` authorized this specific proof.
-//!
-//! Both checks must pass for [`verify_pokos`] to return `Ok(())`.
+//! Verification is a single STARK check: [`verify_pokos`] checks the Plonky3 proof
+//! against the public statement `(commit_of_seed, public_key, context)`.  A valid
+//! proof guarantees that the prover knew a seed that `commit_of_seed` commits to and
+//! from which `public_key` derives, and that it made the proof for `context`.
 
-use crate::sha512::{
-    PrivateSeedChainPublic, SealedPrivateSeedChainProof, verify_private_seed_chain_statement,
-};
+use crate::stark::verify_seed_chain;
 use crate::{
-    DeserializeError, ED25519_PUBLIC_KEY_LEN, ED25519_SIGNATURE_LEN, PROOF_FORMAT_MAGIC,
-    SeedChainProofEnvelope, SeedChainStatement, Sha512ProofBundle, VerifyError,
-    authentication_transcript,
+    Context, DeserializeError, PROOF_FORMAT_MAGIC, PublicKeyBytes, SeedChainProofEnvelope,
+    SeedChainStatement, VerifyError,
 };
-use solana_ed25519::ed_sigs::{Signature, VerificationKey, VerificationKeyBytes};
 
-/// Verifies a [`SeedChainProofEnvelope`].
-///
-/// Performs two checks in order:
-/// 1. Verifies the STARK proof against the public statement.
-/// 2. Verifies the Ed25519 signature over the authentication transcript.
+/// Verifies a [`SeedChainProofEnvelope`] for the public key and the context the caller
+/// expects.
 ///
 /// # Errors
 ///
-/// - [`VerifyError::InvalidSkDerivationProof`] if the STARK proof is invalid
-///   or does not match `proof.statement`.
-/// - [`VerifyError::AuthenticationSignatureInvalid`] if the Ed25519 signature
-///   is invalid or was made with a different key.
-pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
-    verify_sha512_bundle(&proof.sha512_proof, proof.statement)?;
-
-    let transcript = authentication_transcript(proof.statement);
-    let verification_key = VerificationKey::try_from(proof.authentication_key)
-        .map_err(|_| VerifyError::AuthenticationSignatureInvalid)?;
-    verification_key
-        .verify(&proof.authentication_signature, &transcript)
-        .map_err(|_| VerifyError::AuthenticationSignatureInvalid)
+/// - [`VerifyError::PublicKeyMismatch`] if the envelope holds another public key.
+/// - [`VerifyError::ContextMismatch`] if the envelope is bound to another context.
+/// - [`VerifyError::InvalidProof`] if the STARK proof is invalid.
+pub fn verify_pokos(
+    proof: &SeedChainProofEnvelope,
+    public_key: &PublicKeyBytes,
+    context: &Context,
+) -> Result<(), VerifyError> {
+    if proof.statement.public_key != *public_key {
+        return Err(VerifyError::PublicKeyMismatch);
+    }
+    if proof.statement.context != *context {
+        return Err(VerifyError::ContextMismatch);
+    }
+    if verify_seed_chain(&proof.proof, &proof.statement) {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidProof)
+    }
 }
 
 /// Serializes a [`SeedChainProofEnvelope`] to bytes.
@@ -54,24 +43,22 @@ pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
 /// ```text
 /// [magic: 8]
 /// [commit_of_seed: 64]
-/// [hash_of_sk: 64]
-/// [sha512_proof_len: 8] [sha512_proof: N]
-/// [authentication_key: 32]
-/// [authentication_signature: 64]
+/// [public_key: 32]
+/// [context: 32]
+/// [proof_len: 8] [proof: N]
 /// ```
 ///
 /// The serialized form is self-describing: the magic bytes identify the
-/// format version, and all variable-length fields are prefixed with their
+/// format version, and the variable-length proof is prefixed with its
 /// 64-bit big-endian byte count.
 pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(PROOF_FORMAT_MAGIC);
     bytes.extend_from_slice(&proof.statement.commit_of_seed);
-    bytes.extend_from_slice(&proof.statement.hash_of_sk);
-    bytes.extend_from_slice(&(proof.sha512_proof.sealed_proof.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(&proof.sha512_proof.sealed_proof);
-    bytes.extend_from_slice(proof.authentication_key.as_ref());
-    bytes.extend_from_slice(&proof.authentication_signature.to_bytes());
+    bytes.extend_from_slice(&proof.statement.public_key);
+    bytes.extend_from_slice(&proof.statement.context);
+    bytes.extend_from_slice(&(proof.proof.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&proof.proof);
     bytes
 }
 
@@ -83,8 +70,6 @@ pub fn serialize_proof(proof: &SeedChainProofEnvelope) -> Vec<u8> {
 ///   `EPKOS001`.
 /// - [`DeserializeError::Truncated`] if the byte slice ends before all fields
 ///   have been read, or if a length prefix points past the end of the slice.
-/// - [`DeserializeError::InvalidSignature`] if the Ed25519 signature bytes are
-///   structurally invalid.
 /// - [`DeserializeError::TrailingBytes`] if there are extra bytes after the
 ///   last expected field.
 pub fn deserialize_proof(bytes: &[u8]) -> Result<SeedChainProofEnvelope, DeserializeError> {
@@ -95,51 +80,16 @@ pub fn deserialize_proof(bytes: &[u8]) -> Result<SeedChainProofEnvelope, Deseria
 
     let statement = SeedChainStatement {
         commit_of_seed: cursor.read_array()?,
-        hash_of_sk: cursor.read_array()?,
+        public_key: cursor.read_array()?,
+        context: cursor.read_array()?,
     };
-    let sha512_proof = Sha512ProofBundle {
-        sealed_proof: cursor.read_vec()?,
-    };
-    let authentication_key =
-        VerificationKeyBytes::from(cursor.read_array::<ED25519_PUBLIC_KEY_LEN>()?);
-    let signature_bytes = cursor.read_array::<ED25519_SIGNATURE_LEN>()?;
-    let authentication_signature =
-        Signature::from_slice(&signature_bytes).map_err(|_| DeserializeError::InvalidSignature)?;
+    let proof = cursor.read_vec()?;
 
     if !cursor.is_at_end() {
         return Err(DeserializeError::TrailingBytes);
     }
 
-    Ok(SeedChainProofEnvelope {
-        statement,
-        sha512_proof,
-        authentication_key,
-        authentication_signature,
-    })
-}
-
-/// Verifies the Plonky3 STARK proof inside `bundle` against the public `statement`.
-///
-/// Returns `Ok(())` if the proof is valid; `Err(VerifyError::InvalidSkDerivationProof)`
-/// otherwise.
-fn verify_sha512_bundle(
-    bundle: &Sha512ProofBundle,
-    statement: SeedChainStatement,
-) -> Result<(), VerifyError> {
-    let verified = verify_private_seed_chain_statement(
-        &SealedPrivateSeedChainProof {
-            sealed_proof: bundle.sealed_proof.clone(),
-        },
-        PrivateSeedChainPublic {
-            commit_of_seed: statement.commit_of_seed,
-            hash_of_sk: statement.hash_of_sk,
-        },
-    );
-    if verified {
-        Ok(())
-    } else {
-        Err(VerifyError::InvalidSkDerivationProof)
-    }
+    Ok(SeedChainProofEnvelope { statement, proof })
 }
 
 /// Minimal forward-only byte reader used during deserialization.

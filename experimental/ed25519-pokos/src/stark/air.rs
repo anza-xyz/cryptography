@@ -1,17 +1,21 @@
-//! Plonky3 AIR definition for the SHA-512 compression circuit.
+//! Plonky3 AIR definition for the seed chain: two SHA-512 compressions, then the
+//! scalar multiplication that turns the last digest into the public key.
 //!
 //! This module stitches together the column layout ([`columns`]), constraint logic
 //! ([`constraints`]), and trace-building utilities ([`trace_builder`]) into a single
-//! [`Sha512RoundAir`] that Plonky3 can prove and verify.
+//! [`SeedChainAir`] that Plonky3 can prove and verify.
 //!
-//! ## Trace layout (`SEGMENT_ROWS` rows per segment × `AIR_WIDTH` columns)
+//! ## Trace layout (`AIR_WIDTH` columns)
+//!
+//! Each SHA-512 segment takes `SEGMENT_ROWS` rows:
 //!
 //! | Row of a segment | Role |
 //! |------------------|------|
 //! | 0 – 79           | One SHA-512 compression round per row |
-//! | 80               | Post-round-80 working state (before feed-forward); public values are bound here |
+//! | 80               | Post-round-80 working state (before feed-forward) |
 //!
-//! The three segments follow one another without gaps; the rest of the power-of-two trace
+//! The two segments follow one another without gaps.  The scalar multiplication comes
+//! next; the `scalar_mul` module describes its rows.  The rest of the power-of-two trace
 //! is padding, where no selector is set and nothing is computed.
 //!
 //! ## Soundness of the additions
@@ -25,58 +29,62 @@
 //!
 //! ## Public values
 //!
-//! The active PoKOS seed-chain statement exposes [`PUBLIC_VALUE_COUNT`] public values:
-//! the 8 pre-feed-forward words for the commit segment followed by the 8
-//! pre-feed-forward words for the hash-of-sk segment, each as four 16-bit limbs.
+//! The seed-chain statement exposes [`PUBLIC_VALUE_COUNT`] public values: the 8
+//! pre-feed-forward words of the commit segment, each as four 16-bit limbs, then the
+//! public key as the limbs of its `y` coordinate and the parity of its `x`.
 //! A whole 64-bit word does not fit in a field element, so binding the limbs is what
-//! pins every bit of both digests. The verifier reconstructs each SHA-512 digest
+//! pins every bit of the digest. The verifier reconstructs the SHA-512 digest
 //! externally by adding the standard initial state word-wise modulo 2⁶⁴, so the AIR
-//! does **not** constrain the feed-forward addition.
+//! does **not** constrain the feed-forward addition of the commit segment.
 //!
 //! ## Periodic columns
 //!
 //! Everything public that varies by row is a periodic column rather than a committed
 //! trace, so it costs nothing in the proof: the prover and the verifier each evaluate it
 //! from the AIR.  The periodic columns carry:
-//! * The round constant K[i] for each round row.
-//! * W[0..15] for the initial 16 rows, except the four private payload words.
+//! * The round constant `K[i]` for each round row.
+//! * `W[0..15]` for the initial 16 rows, except the four private payload words.
 //! * Selector columns controlling which constraint groups and seed-chain roles are active.
+//! * The table of base-point multiples that the scalar multiplication adds from.
 //!
 //! Their period is the whole trace, because the fixed message words differ per segment.
 //! The initial working state is the same in every segment and enters the constraints as
 //! plain constants.
 //!
-//! The active seed-chain-specific trace assembly is split into `air/seed_chain.rs` so this file
-//! can stay focused on the generic SHA-512 round AIR and base trace layout.
+//! The seed-chain-specific trace assembly is split into `air/seed_chain.rs` so this file
+//! can stay focused on the SHA-512 round constraints and base trace layout.
 
-#[path = "air/columns.rs"]
 mod columns;
-#[path = "air/constraints.rs"]
 mod constraints;
-#[path = "air/seed_chain.rs"]
+mod scalar_mul;
+mod scalar_mul_constraints;
+mod scalar_mul_trace;
 mod seed_chain;
-#[path = "air/trace_builder.rs"]
 mod trace_builder;
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
 
-use super::circuit::Sha512Circuit;
-use super::constants::{INITIAL_STATE, K};
-use super::ops::{ch, maj};
+use super::sha512::constants::{INITIAL_STATE, K};
+use super::sha512::ops::{ch, maj};
 use columns::*;
 use constraints::*;
+use scalar_mul::PERIODIC_WIDTH;
+use scalar_mul_constraints::{PUBLIC_KEY_VALUES, eval_scalar_mul};
 use trace_builder::*;
 
-/// Limbs in one pre-feed-forward SHA-512 state: 8 words of [`LIMBS_PER_WORD`] limbs.
-const DIGEST_LIMBS: usize = 8 * LIMBS_PER_WORD;
+pub(crate) use scalar_mul_trace::public_key_values;
 
-/// Public values of the seed-chain statement: the commit state, then the hash-of-sk state.
-pub(crate) const PUBLIC_VALUE_COUNT: usize = 2 * DIGEST_LIMBS;
+/// Limbs in one pre-feed-forward SHA-512 state: 8 words of [`LIMBS_PER_WORD`] limbs.
+pub(crate) const DIGEST_LIMBS: usize = 8 * LIMBS_PER_WORD;
+
+/// Public values of the seed-chain statement: the commit state, then the public key.
+pub(crate) const PUBLIC_VALUE_COUNT: usize = DIGEST_LIMBS + PUBLIC_KEY_VALUES;
 
 /// The public values that bind one pre-feed-forward SHA-512 state.
 pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] {
@@ -92,34 +100,32 @@ pub(crate) fn state_public_values(state: [u64; 8]) -> [KoalaBear; DIGEST_LIMBS] 
     values
 }
 
-/// The Plonky3 AIR for the three-segment SHA-512 seed chain.
+/// The Plonky3 AIR for the seed chain.
 ///
-/// `Sha512RoundAir` implements the [`Air`] trait and holds the periodic columns: the 80
-/// round constants, the fixed block words of each segment, and selector metadata.  All of
-/// it is public and fixed by the protocol, so the prover and the verifier build the same
-/// AIR without exchanging anything.
+/// `SeedChainAir` implements the [`Air`] trait and holds the periodic columns: the 80
+/// round constants, the fixed block words of each segment, the base-point table and
+/// selector metadata.  All of it is public and fixed by the protocol, so the prover and
+/// the verifier build the same AIR without exchanging anything.
 #[derive(Clone, Debug)]
-pub struct Sha512RoundAir {
-    periodic: Vec<Vec<KoalaBear>>,
+pub(crate) struct SeedChainAir {
+    periodic: &'static [Vec<KoalaBear>],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PrivateSeedChainBlocks {
-    pub(crate) commit: [u8; 128],
-    pub(crate) derive: [u8; 128],
-    pub(crate) hash_sk: [u8; 128],
-}
-
-impl Sha512RoundAir {
+impl SeedChainAir {
     /// The AIR that proves the seed chain.
+    ///
+    /// The periodic columns are built once per process: the base-point table makes them
+    /// too costly to rebuild for every proof.
     pub(crate) fn seed_chain() -> Self {
+        static PERIODIC: LazyLock<Vec<Vec<KoalaBear>>> =
+            LazyLock::new(seed_chain::build_periodic_columns);
         Self {
-            periodic: seed_chain::build_periodic_columns(),
+            periodic: &PERIODIC,
         }
     }
 }
 
-impl BaseAir<KoalaBear> for Sha512RoundAir {
+impl BaseAir<KoalaBear> for SeedChainAir {
     fn width(&self) -> usize {
         AIR_WIDTH
     }
@@ -129,7 +135,7 @@ impl BaseAir<KoalaBear> for Sha512RoundAir {
     }
 
     fn periodic_columns(&self) -> Cow<'_, [Vec<KoalaBear>]> {
-        Cow::Borrowed(&self.periodic)
+        Cow::Borrowed(self.periodic)
     }
 
     fn num_public_values(&self) -> usize {
@@ -137,7 +143,7 @@ impl BaseAir<KoalaBear> for Sha512RoundAir {
     }
 }
 
-impl<AB> Air<AB> for Sha512RoundAir
+impl<AB> Air<AB> for SeedChainAir
 where
     AB: AirBuilder<F = KoalaBear>,
 {
@@ -150,12 +156,15 @@ where
         let next = main.next_slice();
         let two16 = limb_modulus();
 
-        // Every bit column holds a bit, on every row.
-        for &bit in local[BIT_A_BASE..LIMB_BASE]
-            .iter()
-            .chain(&local[CARRY_BIT_BASE..PAYLOAD_BASE])
-        {
+        // Every bit column holds a bit, on every row.  The carry-bit columns do so on the
+        // SHA-512 rows only: the scalar multiplication keeps registers there.
+        for &bit in &local[BIT_A_BASE..LIMB_BASE] {
             builder.assert_bool(bit);
+        }
+        for &bit in &local[CARRY_BIT_BASE..PAYLOAD_BASE] {
+            builder
+                .when(sel(PERIODIC_SHA_ROW_SELECTOR))
+                .assert_bool(bit);
         }
 
         // A segment starts from the SHA-512 initial state.
@@ -178,19 +187,14 @@ where
             );
         }
 
-        // The final state of the commit and hash-of-sk segments is public.
+        // The final state of the commit segment is public.
         let public: [AB::PublicVar; PUBLIC_VALUE_COUNT] =
             core::array::from_fn(|i| builder.public_values()[i]);
-        let (commit_public, hash_public) = public.split_at(DIGEST_LIMBS);
-        for (final_sel, digest_public) in [
-            (sel(PERIODIC_COMMIT_FINAL_SELECTOR), commit_public),
-            (sel(PERIODIC_HASH_FINAL_SELECTOR), hash_public),
-        ] {
-            let mut final_row = builder.when(final_sel);
-            for (i, &value) in digest_public.iter().enumerate() {
-                let (word, limb) = (i / LIMBS_PER_WORD, i % LIMBS_PER_WORD);
-                final_row.assert_eq(value, state_limb::<AB>(local, word, limb));
-            }
+        let (commit_public, public_key) = public.split_at(DIGEST_LIMBS);
+        let mut commit_final = builder.when(sel(PERIODIC_COMMIT_FINAL_SELECTOR));
+        for (i, &value) in commit_public.iter().enumerate() {
+            let (word, limb) = (i / LIMBS_PER_WORD, i % LIMBS_PER_WORD);
+            commit_final.assert_eq(value, state_limb::<AB>(local, word, limb));
         }
 
         // The first 16 message words come from the block: public constants, except the
@@ -299,52 +303,56 @@ where
             );
             carry_in = carry_out;
         }
-        // Elsewhere the schedule carries have nothing to carry.
+        // On the other SHA-512 rows the schedule carries have nothing to carry.
         for &bit in &local[CARRY_SCHED_BIT_BASE..PAYLOAD_BASE] {
             builder
-                .when(AB::Expr::ONE - sel(PERIODIC_SCHEDULE_SELECTOR))
+                .when(sel(PERIODIC_SHA_ROW_SELECTOR) - sel(PERIODIC_SCHEDULE_SELECTOR))
                 .assert_zero(bit);
         }
 
-        // The payload register keeps its value from row to row, except after the derive
-        // segment's final row, where it is reloaded with sk_seed: the first four words of
-        // that segment's digest, i.e. its final state plus the initial state modulo 2⁶⁴.
-        // The register is 16-bit limbs wherever it matters, because the hash-of-sk
-        // segment's payload rows equate it with limbs packed from bits.
-        let derive_final = sel(PERIODIC_DERIVE_FINAL_SELECTOR);
+        // The payload register keeps its value from row to row, except after the final
+        // row of the key-expansion segment, where it is reloaded with the scalar: the first
+        // four words of that segment's digest, i.e. its final state plus the initial state
+        // modulo 2⁶⁴.  The register is 16-bit limbs wherever it matters: the payload rows
+        // equate the seed with limbs packed from bits, and the scalar multiplication
+        // assembles each limb of the scalar from four windows.
+        let reload = sel(PERIODIC_EXPAND_FINAL_SELECTOR);
         for word in 0..PAYLOAD_WORDS {
             let mut carry_in = AB::Expr::ZERO;
             for (limb, initial) in word_limbs(INITIAL_STATE[word]).into_iter().enumerate() {
                 builder
                     .when_transition()
-                    .when(AB::Expr::ONE - derive_final.clone())
+                    .when(AB::Expr::ONE - reload.clone())
                     .assert_eq(
                         next[payload_col(word, limb)],
                         local[payload_col(word, limb)],
                     );
 
                 let carry_out: AB::Expr = local[feed_forward_carry_col(word, limb)].into();
-                builder.when(derive_final.clone()).assert_eq(
+                builder.when(reload.clone()).assert_eq(
                     next[payload_col(word, limb)] + carry_out.clone() * two16,
                     state_limb::<AB>(local, word, limb) + initial + carry_in,
                 );
                 carry_in = carry_out;
             }
         }
+
+        eval_scalar_mul(builder, local, next, &periodic, public_key);
     }
 }
 
-impl Sha512Circuit {
-    pub(crate) fn build_private_seed_chain_air_bundle(
-        blocks: &PrivateSeedChainBlocks,
-    ) -> MessageAirBundle {
-        seed_chain::build_private_seed_chain_air_bundle(blocks)
-    }
+/// The trace of one seed chain, and the public values it leads to.
+pub(crate) struct SeedChainTrace {
+    pub(crate) trace: RowMajorMatrix<KoalaBear>,
+    pub(crate) public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
 }
 
-pub(crate) struct MessageAirBundle {
-    pub(crate) main: RowMajorMatrix<KoalaBear>,
-    pub(crate) final_public_values: [KoalaBear; PUBLIC_VALUE_COUNT],
-}
+pub(crate) use seed_chain::build_seed_chain_trace;
 
-pub(crate) use columns::{AIR_WIDTH, SEGMENT_ROWS};
+/// Number of rows of the trace: the SHA-512 segments, then the scalar multiplication,
+/// padded to a power of two.
+pub const TRACE_ROWS: usize =
+    (scalar_mul::FIRST_ROW + scalar_mul::SCALAR_MUL_ROWS).next_power_of_two();
+
+/// Number of columns of the trace.
+pub const TRACE_COLS: usize = columns::AIR_WIDTH;

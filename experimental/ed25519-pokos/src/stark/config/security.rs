@@ -4,9 +4,8 @@ use p3_field::PrimeCharacteristicRing;
 use p3_field::coset::TwoAdicMultiplicativeCoset;
 use p3_uni_stark::{AirLayout, ConjecturedSecurity, OpeningShape, StarkSecurityParams};
 
-use super::{NUM_RANDOM_CODEWORDS, Sha512ProofSettings, Val, fri_parameters};
-use crate::private_seed_chain::ACTIVE_AIR_TRACE_ROWS;
-use crate::sha512::air::Sha512RoundAir;
+use super::{NUM_RANDOM_CODEWORDS, ProofSettings, Val, fri_parameters};
+use crate::stark::air::{SeedChainAir, TRACE_ROWS};
 
 /// log2 of the challenge field's size: four KoalaBear coordinates.
 const CHALLENGE_FIELD_BITS: usize = 124;
@@ -16,9 +15,9 @@ const HASH_COLLISION_BITS: usize = 128;
 const TARGET_CONJECTURED_BITS: usize = 100;
 
 /// Conjectured security, in bits, of a seed-chain proof made with `settings`.
-fn conjectured_security_bits(settings: Sha512ProofSettings) -> usize {
-    let degree_bits = ACTIVE_AIR_TRACE_ROWS.trailing_zeros() as usize;
-    let air = Sha512RoundAir::seed_chain();
+fn conjectured_security_bits(settings: ProofSettings) -> usize {
+    let degree_bits = TRACE_ROWS.trailing_zeros() as usize;
+    let air = SeedChainAir::seed_chain();
     let fri = fri_parameters(settings, ());
     let params = StarkSecurityParams::from_air::<Val, super::Challenge, _>(
         fri.security_regime(),
@@ -37,7 +36,7 @@ fn conjectured_security_bits(settings: Sha512ProofSettings) -> usize {
 
 #[test]
 fn default_settings_reach_target_security() {
-    let bits = conjectured_security_bits(Sha512ProofSettings::default());
+    let bits = conjectured_security_bits(ProofSettings::default());
 
     assert!(
         bits >= TARGET_CONJECTURED_BITS,
@@ -47,7 +46,7 @@ fn default_settings_reach_target_security() {
 
 #[test]
 fn default_settings_have_no_query_to_spare() {
-    let mut settings = Sha512ProofSettings::default();
+    let mut settings = ProofSettings::default();
     settings.num_queries -= 1;
 
     assert!(conjectured_security_bits(settings) < TARGET_CONJECTURED_BITS);

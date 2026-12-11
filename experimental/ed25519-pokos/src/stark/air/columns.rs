@@ -17,9 +17,14 @@
 //! ├─ Carry bits ────────────────────────────────────────────────────────────────────────┤
 //! │  4 limbs × (3 bits for a, 3 bits for e, 2 bits for the schedule) = 32 columns       │
 //! ├─ Private payload ───────────────────────────────────────────────────────────────────┤
-//! │  4 words × 4 limbs = 16 columns: the seed, then sk_seed from the hash segment on    │
+//! │  4 words × 4 limbs = 16 columns: the seed, then the scalar                          │
+//! ├─ Scalar multiplication ─────────────────────────────────────────────────────────────┤
+//! │  5 columns that only the scalar-multiplication rows use                             │
 //! └─────────────────────────────────────────────────────────────────────────────────────┘
 //! ```
+//!
+//! The rows after the two SHA-512 segments prove the scalar multiplication.  They give
+//! these columns other roles, described in the `scalar_mul` module.
 //!
 //! A row holds the working state `a..h` before its round.  `b` and `f` are the previous
 //! row's `a` and `e`, so a two-row window sees three consecutive values of each chain as
@@ -61,7 +66,7 @@ pub(super) const BIT_B_BASE: usize = BIT_A_BASE + WORD_BITS;
 pub(super) const BIT_E_BASE: usize = BIT_B_BASE + WORD_BITS;
 /// First bit column of working variable `f`, the previous row's `e`.
 pub(super) const BIT_F_BASE: usize = BIT_E_BASE + WORD_BITS;
-/// First bit column of the message schedule word W[i].
+/// First bit column of the message schedule word `W[i]`.
 pub(super) const BIT_W_BASE: usize = BIT_F_BASE + WORD_BITS;
 
 // ─── Limb columns ────────────────────────────────────────────────────────────
@@ -157,17 +162,25 @@ pub(super) const CARRY_SCHED_BIT_BASE: usize = CARRY_E_BIT_BASE + LIMBS_PER_WORD
 // ─── Private payload columns ─────────────────────────────────────────────────
 
 /// Number of 64-bit words in the 32-byte private payload of a segment.
-pub(super) const PAYLOAD_WORDS: usize = 4;
+pub(super) use crate::segments::PAYLOAD_WORDS;
 
 /// First column of the private payload register; see [`payload_col`].
 ///
-/// The register holds the seed through the commit and derive segments, where the four
-/// payload rows read their `W` from it.  After the derive segment it is reloaded with
-/// `sk_seed`, which the hash-of-sk segment then reads the same way.
+/// The register holds the seed through both segments, where the four payload rows read
+/// their `W` from it.  After the key-expansion segment it is reloaded with the first half
+/// of that segment's digest, the scalar, which the scalar multiplication consumes limb by
+/// limb.
 pub(super) const PAYLOAD_BASE: usize = CARRY_SCHED_BIT_BASE + LIMBS_PER_WORD * SCHED_CARRY_BITS;
 
+/// First of the columns that only the scalar multiplication uses.
+pub(super) const SCALAR_MUL_EXTRA_BASE: usize = PAYLOAD_BASE + PAYLOAD_WORDS * LIMBS_PER_WORD;
+
+/// Number of columns that only the scalar multiplication uses: its registers need this
+/// many more than the SHA-512 rows leave free.
+pub(super) const SCALAR_MUL_EXTRA_COLS: usize = 5;
+
 /// Total number of columns in the AIR trace.
-pub(crate) const AIR_WIDTH: usize = PAYLOAD_BASE + PAYLOAD_WORDS * LIMBS_PER_WORD;
+pub(crate) const AIR_WIDTH: usize = SCALAR_MUL_EXTRA_BASE + SCALAR_MUL_EXTRA_COLS;
 
 // ─── Periodic columns ────────────────────────────────────────────────────────
 
@@ -186,29 +199,30 @@ pub(super) const PERIODIC_BLOCK_START_SELECTOR: usize = PERIODIC_W_BASE + LIMBS_
 /// These are the rows whose `next` row continues the same computation.
 pub(super) const PERIODIC_ROUND_SELECTOR: usize = PERIODIC_BLOCK_START_SELECTOR + 1;
 
-/// 1 on rows 0..15 of each real segment except the payload rows 4..7, 0 elsewhere.
+/// 1 on rows 0..15 of each real segment except its four payload rows, 0 elsewhere.
 pub(super) const PERIODIC_FIXED_INIT_W_SELECTOR: usize = PERIODIC_ROUND_SELECTOR + 1;
 
 /// 1 on rows 15..78 of each real segment, whose `next` row takes its `W` from the
 /// schedule recurrence.
 pub(super) const PERIODIC_SCHEDULE_SELECTOR: usize = PERIODIC_FIXED_INIT_W_SELECTOR + 1;
 
-/// First of four selectors, one per payload word: selector `i` is 1 only on row `4 + i` of
-/// each real segment, where `W` carries the private payload.
+/// First of four selectors, one per payload word: selector `i` is 1 only on the row of each
+/// real segment where `W` carries word `i` of the private payload.
 pub(super) const PERIODIC_PAYLOAD_WORD0_SELECTOR: usize = PERIODIC_SCHEDULE_SELECTOR + 1;
 
 /// 1 on row 80 of the commit segment, 0 elsewhere.
 pub(super) const PERIODIC_COMMIT_FINAL_SELECTOR: usize =
     PERIODIC_PAYLOAD_WORD0_SELECTOR + PAYLOAD_WORDS;
 
-/// 1 on row 80 of the derive segment, 0 elsewhere.
-pub(super) const PERIODIC_DERIVE_FINAL_SELECTOR: usize = PERIODIC_COMMIT_FINAL_SELECTOR + 1;
+/// 1 on row 80 of the key-expansion segment, 0 elsewhere.
+pub(super) const PERIODIC_EXPAND_FINAL_SELECTOR: usize = PERIODIC_COMMIT_FINAL_SELECTOR + 1;
 
-/// 1 on row 80 of the hash-of-sk segment, 0 elsewhere.
-pub(super) const PERIODIC_HASH_FINAL_SELECTOR: usize = PERIODIC_DERIVE_FINAL_SELECTOR + 1;
+/// 1 on every row of the two SHA-512 segments, 0 elsewhere.
+pub(super) const PERIODIC_SHA_ROW_SELECTOR: usize = PERIODIC_EXPAND_FINAL_SELECTOR + 1;
 
-/// Total number of periodic columns.
-pub(super) const PERIODIC_WIDTH: usize = PERIODIC_HASH_FINAL_SELECTOR + 1;
+/// Number of periodic columns the SHA-512 rows use.  Those of the scalar multiplication
+/// follow; see the `scalar_mul` module.
+pub(super) const PERIODIC_SHA_WIDTH: usize = PERIODIC_SHA_ROW_SELECTOR + 1;
 
 // ─── Index accessor functions ─────────────────────────────────────────────────
 
@@ -227,8 +241,8 @@ pub(super) fn payload_col(word: usize, limb: usize) -> usize {
     PAYLOAD_BASE + word * LIMBS_PER_WORD + limb
 }
 
-/// Returns the column of the carry bit that the derive segment's final row uses for
-/// `limb` of the feed-forward addition into payload word `word`.
+/// Returns the column of the carry bit that the final row of the key-expansion segment
+/// uses for `limb` of the feed-forward addition into payload word `word`.
 ///
 /// That row runs no round, so its round carry bits are free; the feed-forward carries are
 /// single bits and take the first [`PAYLOAD_WORDS`] × [`LIMBS_PER_WORD`] of them.

@@ -10,10 +10,10 @@ use super::columns::{
     SCHED_STAGE_SMALL_SIGMA0, SCHED_STAGE_SMALL_SIGMA1, SCHED_STAGE_WORD, SCHED_STAGES, WORD_BITS,
     feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
-use crate::FIXED_BLOCK_WORDS;
-use crate::sha512::constants::{INITIAL_STATE, K};
-use crate::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
-use crate::sha512::trace::BlockTrace;
+use crate::segments::BLOCK_WORDS;
+use crate::stark::sha512::BlockTrace;
+use crate::stark::sha512::constants::{INITIAL_STATE, K};
+use crate::stark::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
 
 /// One trace row.
 pub(super) type Row = [KoalaBear; AIR_WIDTH];
@@ -72,7 +72,7 @@ pub(super) fn write_compression(rows: &mut [Row], trace: &BlockTrace) {
         set_carry_bits(row, CARRY_E_BIT_BASE, ROUND_CARRY_BITS, carries(next_e));
 
         // The next row takes its `W` from the recurrence once the block words run out.
-        if (FIXED_BLOCK_WORDS..ROUNDS).contains(&(i + 1)) {
+        if (BLOCK_WORDS..ROUNDS).contains(&(i + 1)) {
             let next_word = pipeline[SCHED_STAGES - 1];
             set_carry_bits(
                 row,
@@ -94,7 +94,8 @@ pub(super) fn write_payload(row: &mut Row, words: [u64; PAYLOAD_WORDS]) {
 }
 
 /// Writes the carries of the feed-forward addition `state + initial state` into `row`, the
-/// final row of the derive segment.  The sum's first [`PAYLOAD_WORDS`] words are `sk_seed`.
+/// final row of the key-expansion segment.  The sum's first [`PAYLOAD_WORDS`] words are the
+/// scalar.
 pub(super) fn write_feed_forward_carries(row: &mut Row, state: [u64; 8]) {
     for word in 0..PAYLOAD_WORDS {
         let carries = carries(sum([state[word], INITIAL_STATE[word]].map(limbs)));
