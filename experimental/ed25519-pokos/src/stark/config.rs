@@ -18,14 +18,24 @@ mod security;
 pub(crate) type Val = KoalaBear;
 type ByteHash = Keccak256Hash;
 type FieldHash = SerializingHasher<ByteHash>;
-type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, 32>;
+/// Byte length of a Merkle digest.
+pub(crate) const DIGEST_BYTES: usize = 32;
+type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, DIGEST_BYTES>;
 /// Field elements of random salt per Merkle leaf: 5 * 31 bits keeps leaves hiding at 128 bits.
 const MERKLE_SALT_ELEMS: usize = 5;
-type ValMmcs =
-    MerkleTreeHidingMmcs<Val, u8, FieldHash, MyCompress, StdRng, 2, 32, MERKLE_SALT_ELEMS>;
-type Challenge = BinomialExtensionField<Val, 4>;
+type ValMmcs = MerkleTreeHidingMmcs<
+    Val,
+    u8,
+    FieldHash,
+    MyCompress,
+    StdRng,
+    2,
+    DIGEST_BYTES,
+    MERKLE_SALT_ELEMS,
+>;
+pub(crate) type Challenge = BinomialExtensionField<Val, 4>;
 type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
-type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, 32>>;
+type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, DIGEST_BYTES>>;
 type Dft = Radix2DitParallel<Val>;
 type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 /// Random codewords appended to every committed private matrix. Hiding FRI needs at least
