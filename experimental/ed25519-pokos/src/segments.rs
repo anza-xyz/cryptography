@@ -14,6 +14,8 @@
 //! This module works on bytes and words.  The AIR in [`crate::stark`] lays them out as a
 //! trace.
 
+use zeroize::Zeroizing;
+
 use crate::{ED25519_SEED_LEN, Seed};
 
 /// Number of SHA-512 segments in the seed chain (commit, expand).
@@ -68,10 +70,10 @@ impl SegmentKind {
 }
 
 /// The message whose SHA-512 digest is the seed commitment: the domain label, then the seed.
-pub(crate) fn commit_message(seed: Seed) -> [u8; DOMAIN_LEN + ED25519_SEED_LEN] {
-    let mut message = [0_u8; DOMAIN_LEN + ED25519_SEED_LEN];
+pub(crate) fn commit_message(seed: &Seed) -> Zeroizing<[u8; DOMAIN_LEN + ED25519_SEED_LEN]> {
+    let mut message = Zeroizing::new([0_u8; DOMAIN_LEN + ED25519_SEED_LEN]);
     message[..DOMAIN_LEN].copy_from_slice(&COMMIT_OF_SEED_DOMAIN);
-    message[DOMAIN_LEN..].copy_from_slice(&seed);
+    message[DOMAIN_LEN..].copy_from_slice(seed);
     message
 }
 
@@ -79,22 +81,22 @@ pub(crate) fn commit_message(seed: Seed) -> [u8; DOMAIN_LEN + ED25519_SEED_LEN] 
 ///
 /// The message of either segment fits one block with its padding, which is the
 /// structural invariant the AIR relies on.
-pub(crate) fn segment_block(kind: SegmentKind, seed: Seed) -> [u8; BLOCK_LEN] {
+pub(crate) fn segment_block(kind: SegmentKind, seed: &Seed) -> Zeroizing<[u8; BLOCK_LEN]> {
     match kind {
-        SegmentKind::Commit => single_block(&commit_message(seed)),
-        SegmentKind::Expand => single_block(&seed),
+        SegmentKind::Commit => single_block(commit_message(seed).as_slice()),
+        SegmentKind::Expand => single_block(seed),
     }
 }
 
 /// Pads `message` to one SHA-512 block: the message, a `0x80` byte, zeros, and the bit
 /// length of the message in the last 8 bytes.
-fn single_block(message: &[u8]) -> [u8; BLOCK_LEN] {
+fn single_block(message: &[u8]) -> Zeroizing<[u8; BLOCK_LEN]> {
     // The padding takes at least 17 bytes: the marker and a 128-bit length.
     assert!(
         message.len() <= BLOCK_LEN - 17,
         "message does not fit one block"
     );
-    let mut block = [0_u8; BLOCK_LEN];
+    let mut block = Zeroizing::new([0_u8; BLOCK_LEN]);
     block[..message.len()].copy_from_slice(message);
     block[message.len()] = 0x80;
     block[BLOCK_LEN - 8..].copy_from_slice(&(message.len() as u64 * 8).to_be_bytes());
@@ -102,7 +104,7 @@ fn single_block(message: &[u8]) -> [u8; BLOCK_LEN] {
 }
 
 /// Parses a SHA-512 block into its 16 big-endian 64-bit words.
-pub(crate) fn block_words(block: [u8; BLOCK_LEN]) -> [u64; BLOCK_WORDS] {
+pub(crate) fn block_words(block: &[u8; BLOCK_LEN]) -> [u64; BLOCK_WORDS] {
     let mut words = [0_u64; BLOCK_WORDS];
     for (word, chunk) in words.iter_mut().zip(block.as_chunks::<8>().0) {
         *word = u64::from_be_bytes(*chunk);
@@ -112,8 +114,8 @@ pub(crate) fn block_words(block: [u8; BLOCK_LEN]) -> [u64; BLOCK_WORDS] {
 
 /// The seed as four big-endian 64-bit words: the words the AIR treats as the private
 /// payload of a block.
-pub(crate) fn payload_words(seed: Seed) -> [u64; PAYLOAD_WORDS] {
-    let mut words = [0_u64; PAYLOAD_WORDS];
+pub(crate) fn payload_words(seed: &Seed) -> Zeroizing<[u64; PAYLOAD_WORDS]> {
+    let mut words = Zeroizing::new([0_u64; PAYLOAD_WORDS]);
     for (word, chunk) in words.iter_mut().zip(seed.as_chunks::<8>().0) {
         *word = u64::from_be_bytes(*chunk);
     }
@@ -129,17 +131,17 @@ mod tests {
     #[test]
     fn every_block_holds_the_seed_at_its_payload_words() {
         for kind in [SegmentKind::Commit, SegmentKind::Expand] {
-            let words = block_words(segment_block(kind, SEED));
+            let words = block_words(&segment_block(kind, &SEED));
             let start = kind.payload_word_start();
 
-            assert_eq!(words[start..start + PAYLOAD_WORDS], payload_words(SEED));
+            assert_eq!(words[start..start + PAYLOAD_WORDS], *payload_words(&SEED));
         }
     }
 
     #[test]
     fn every_block_is_padded_after_its_message() {
         for (kind, message_words) in [(SegmentKind::Commit, 8), (SegmentKind::Expand, 4)] {
-            let words = block_words(segment_block(kind, SEED));
+            let words = block_words(&segment_block(kind, &SEED));
 
             assert_eq!(words[message_words], 0x8000_0000_0000_0000);
             assert!(
@@ -153,7 +155,7 @@ mod tests {
 
     #[test]
     fn commit_block_opens_with_the_domain_label() {
-        let block = segment_block(SegmentKind::Commit, SEED);
+        let block = segment_block(SegmentKind::Commit, &SEED);
 
         assert_eq!(block[..DOMAIN_LEN], COMMIT_OF_SEED_DOMAIN);
         assert!(COMMIT_OF_SEED_DOMAIN.starts_with(b"ed25519-pokos/commit/v1\0"));

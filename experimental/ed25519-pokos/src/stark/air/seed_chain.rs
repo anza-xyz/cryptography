@@ -12,6 +12,8 @@ use super::{
     ROUNDS, SEGMENT_ROWS, SeedChainTrace, TRACE_ROWS, state_public_values, word_limbs,
     write_compression, write_feed_forward_carries, write_payload,
 };
+use zeroize::Zeroizing;
+
 use crate::Seed;
 use crate::segments::{
     BLOCK_WORDS, SEGMENT_COUNT, SegmentKind, block_words, payload_words, segment_block,
@@ -34,7 +36,7 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
 
     for (seg, kind) in SEGMENTS.into_iter().enumerate() {
         // The payload words are private and never read from here, so any payload will do.
-        let block_words = block_words(segment_block(kind, [0; 32]));
+        let block_words = block_words(&segment_block(kind, &[0; 32]));
         let payload_start = kind.payload_word_start();
         let payload_rows = payload_start..payload_start + PAYLOAD_WORDS;
 
@@ -95,7 +97,7 @@ pub(super) fn build_periodic_columns() -> Vec<Vec<KoalaBear>> {
 ///
 /// This lays out the two padded SHA-512 blocks and the scalar multiplication.  It does
 /// not run the prover.
-pub(crate) fn build_seed_chain_trace(seed: Seed) -> SeedChainTrace {
+pub(crate) fn build_seed_chain_trace(seed: &Seed) -> SeedChainTrace {
     let mut main_values = vec![KoalaBear::ZERO; TRACE_ROWS * AIR_WIDTH];
     let rows = main_values.as_chunks_mut::<AIR_WIDTH>().0;
     let mut public_values = [KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
@@ -107,28 +109,40 @@ pub(crate) fn build_seed_chain_trace(seed: Seed) -> SeedChainTrace {
     let mut payload = payload_words(seed);
     for (seg, kind) in SEGMENTS.into_iter().enumerate() {
         let trace = compress_block(&INITIAL_STATE, &segment_block(kind, seed));
-        let final_state = trace.round_states[FINAL_ROW];
+        let final_state = Zeroizing::new(trace.round_states[FINAL_ROW]);
         let segment_rows = &mut rows[seg * SEGMENT_ROWS..(seg + 1) * SEGMENT_ROWS];
         write_compression(segment_rows, &trace);
         for row in segment_rows.iter_mut() {
-            write_payload(row, payload);
+            write_payload(row, &payload);
         }
 
         match kind {
-            SegmentKind::Commit => commit_public.copy_from_slice(&state_public_values(final_state)),
+            SegmentKind::Commit => {
+                commit_public.copy_from_slice(&state_public_values(&final_state))
+            }
             SegmentKind::Expand => {
-                write_feed_forward_carries(&mut segment_rows[FINAL_ROW], final_state);
-                payload = core::array::from_fn(|i| INITIAL_STATE[i].wrapping_add(final_state[i]));
+                write_feed_forward_carries(&mut segment_rows[FINAL_ROW], &final_state);
+                for (word, (initial, state)) in payload
+                    .iter_mut()
+                    .zip(INITIAL_STATE.iter().zip(&*final_state))
+                {
+                    *word = initial.wrapping_add(*state);
+                }
             }
         }
     }
     for row in &mut rows[FIRST_ROW..] {
-        write_payload(row, payload);
+        write_payload(row, &payload);
     }
 
     // The scalar is the payload the key-expansion segment left: its digest's first half.
-    let mut scalar_digest = [0_u8; 32];
-    for (bytes, word) in scalar_digest.as_chunks_mut::<8>().0.iter_mut().zip(payload) {
+    let mut scalar_digest = Zeroizing::new([0_u8; 32]);
+    for (bytes, word) in scalar_digest
+        .as_chunks_mut::<8>()
+        .0
+        .iter_mut()
+        .zip(payload.iter())
+    {
         *bytes = word.to_be_bytes();
     }
     public_key.copy_from_slice(&write_scalar_mul(
@@ -217,7 +231,7 @@ mod tests {
 
     /// The trace and public values of an honest seed chain.
     fn honest_trace() -> SeedChainTrace {
-        build_seed_chain_trace([7_u8; 32])
+        build_seed_chain_trace(&[7_u8; 32])
     }
 
     /// Whether the constraints hold on the given rows of the trace.
@@ -404,7 +418,7 @@ mod tests {
         let scalar: [u8; 32] = Sha512::digest([7_u8; 32])[..32].try_into().unwrap();
         let payload_row = |payload: [u8; 32]| {
             let mut row = [KoalaBear::ZERO; AIR_WIDTH];
-            write_payload(&mut row, payload_words(payload));
+            write_payload(&mut row, &payload_words(&payload));
             row
         };
 
@@ -424,7 +438,7 @@ mod tests {
     #[test]
     fn public_key_values_match_the_ed25519_public_key() {
         let honest = honest_trace();
-        let public_key = crate::public_key([7; 32]);
+        let public_key = crate::public_key(&[7; 32]);
 
         assert_eq!(
             honest.public_values[DIGEST_LIMBS..],

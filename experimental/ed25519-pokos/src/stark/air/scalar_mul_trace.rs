@@ -3,6 +3,7 @@
 use num_bigint::{BigInt, BigUint};
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_koala_bear::KoalaBear;
+use zeroize::Zeroizing;
 
 use super::scalar_mul::{
     ACC_BASE, ACC_GROUPS, BUS_LIMB_BITS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CANONICAL_CARRY_BASE,
@@ -64,10 +65,10 @@ pub(super) fn write_scalar_mul(
 
     for (step, step_rows) in rows.chunks_mut(STEP_ROWS).take(WINDOW_COUNT).enumerate() {
         let window = step_window(step);
-        let raw = windows[window];
-        let entry = &base_table()[window][raw];
+        let raw = Zeroizing::new(windows[window]);
+        let entry = &base_table()[window][*raw];
         let hot: [KoalaBear; WINDOW_ENTRIES] =
-            core::array::from_fn(|i| KoalaBear::from_bool(i == raw));
+            core::array::from_fn(|i| KoalaBear::from_bool(i == *raw));
         let hot = Some(&hot);
 
         let w = mul(&entry.dxy, &t);
@@ -82,7 +83,7 @@ pub(super) fn write_scalar_mul(
         } else {
             registers.digits * KoalaBear::from_usize(WINDOW_ENTRIES)
         };
-        registers.digits = carried + KoalaBear::from_usize(raw);
+        registers.digits = carried + KoalaBear::from_usize(*raw);
         write_check(
             &mut step_rows[PHASE_CHECK_T],
             &registers,

@@ -13,11 +13,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let context: Context = [0_u8; 32];
 
     let proving_start = Instant::now();
-    let proof = gen_pokos(seed, context)?;
+    let proof = gen_pokos(&seed, context)?;
     let proving_time = proving_start.elapsed();
 
     let verification_start = Instant::now();
-    let expected_key = public_key(seed);
+    let expected_key = public_key(&seed);
     verify_pokos(&proof, &expected_key, &context)?;
     let verification_time = verification_start.elapsed();
 

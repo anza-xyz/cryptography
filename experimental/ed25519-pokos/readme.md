@@ -73,6 +73,25 @@ same seed differ.  Nothing public is committed: the round constants, the fixed
 message words, the base-point table and the row selectors are periodic columns,
 which the prover and the verifier each evaluate from the AIR.
 
+## Secret handling
+
+`gen_pokos` borrows the seed, so the caller keeps the only long-lived copy and
+decides when to wipe it.  The secret values the crate derives are wiped when
+they go out of scope: the padded blocks, the SHA-512 witness of each segment,
+the payload words, the scalar and its windows.
+
+Two things are out of the crate's reach and are **not** wiped:
+
+- The witness arithmetic of the scalar multiplication uses `num-bigint`, whose
+  integers free their memory without clearing it.  It is not constant time
+  either.
+- The trace is handed to the Plonky3 prover, which copies and extends it.
+  Those buffers, several gigabytes of values derived from the seed, are freed
+  as they are.
+
+A process that proves should therefore be short-lived and should not share its
+address space with untrusted code.
+
 ## Crate layout
 
 ```
@@ -117,8 +136,8 @@ use ed25519_pokos::{Context, Seed, gen_pokos, public_key, verify_pokos, serializ
 let seed: Seed = [7_u8; 32];
 // What the proof authorizes, e.g. a hash of the post-quantum public key.
 let context: Context = [0_u8; 32];
-let expected_key = public_key(seed); // in practice, known to the verifier already
-let proof = gen_pokos(seed, context)?;
+let expected_key = public_key(&seed); // in practice, known to the verifier already
+let proof = gen_pokos(&seed, context)?;
 
 // Inspect the public statement without running the verifier:
 println!("commit_of_seed: {:02x?}", proof.statement.commit_of_seed);
@@ -180,7 +199,8 @@ base-point table and the multiplication constraints, and takes about 75 ms.
 - The STARK proves the two SHA-512 relations and the scalar multiplication in
   a single proof, with `public_key` as a public input.
 - The reference arithmetic that builds the witness and the base-point table is
-  not constant time.
+  not constant time, and the prover's working memory is not wiped (see
+  "Secret handling").
 - The proof settings (`ProofSettings`) are fixed by the crate.  A proof does
   not carry them, and one made under other settings does not verify.
 - The construction is experimental and unaudited.

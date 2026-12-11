@@ -9,6 +9,7 @@
 //! Nothing here is constant time.  It runs on the prover, which already holds the seed.
 
 use std::sync::LazyLock;
+use zeroize::Zeroizing;
 
 use num_bigint::BigUint;
 
@@ -172,15 +173,17 @@ pub(crate) fn base_table() -> &'static [Vec<TableEntry>] {
 }
 
 /// The scalar windows of a key-expansion digest, least significant first, before clamping.
-pub(crate) fn scalar_windows(digest: &[u8; 32]) -> [usize; WINDOW_COUNT] {
-    core::array::from_fn(|window| {
+pub(crate) fn scalar_windows(digest: &[u8; 32]) -> Zeroizing<[usize; WINDOW_COUNT]> {
+    let mut windows = Zeroizing::new([0; WINDOW_COUNT]);
+    for (window, digit) in windows.iter_mut().enumerate() {
         let byte = digest[window / 2];
-        usize::from(if window % 2 == 0 {
+        *digit = usize::from(if window % 2 == 0 {
             byte & 0xf
         } else {
             byte >> 4
-        })
-    })
+        });
+    }
+    windows
 }
 
 /// The Ed25519 public key for the first half of a key-expansion digest: the clamped scalar
@@ -188,7 +191,7 @@ pub(crate) fn scalar_windows(digest: &[u8; 32]) -> [usize; WINDOW_COUNT] {
 #[cfg(test)]
 pub(crate) fn public_key_from_digest(digest: &[u8; 32]) -> [u8; 32] {
     let mut point = AffinePoint::identity();
-    for (window, raw) in scalar_windows(digest).into_iter().enumerate() {
+    for (window, raw) in scalar_windows(digest).iter().copied().enumerate() {
         point = point.add(&base_table()[window][raw].point);
     }
     point.compress()

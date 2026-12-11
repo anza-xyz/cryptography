@@ -87,16 +87,16 @@ pub(super) fn write_compression(rows: &mut [Row], trace: &BlockTrace) {
 }
 
 /// Writes `words` into the payload register of `row`.
-pub(super) fn write_payload(row: &mut Row, words: [u64; PAYLOAD_WORDS]) {
-    for (word, value) in words.into_iter().enumerate() {
-        set_limbs(row, payload_col(word, 0), limbs(value));
+pub(super) fn write_payload(row: &mut Row, words: &[u64; PAYLOAD_WORDS]) {
+    for (word, value) in words.iter().enumerate() {
+        set_limbs(row, payload_col(word, 0), limbs(*value));
     }
 }
 
 /// Writes the carries of the feed-forward addition `state + initial state` into `row`, the
 /// final row of the key-expansion segment.  The sum's first [`PAYLOAD_WORDS`] words are the
 /// scalar.
-pub(super) fn write_feed_forward_carries(row: &mut Row, state: [u64; 8]) {
+pub(super) fn write_feed_forward_carries(row: &mut Row, state: &[u64; 8]) {
     for word in 0..PAYLOAD_WORDS {
         let carries = carries(sum([state[word], INITIAL_STATE[word]].map(limbs)));
         for (limb, carry) in carries.into_iter().enumerate() {
