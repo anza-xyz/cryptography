@@ -144,8 +144,10 @@ pub(super) const ACC_GROUPS: usize = FIELD_BITS.div_ceil(GROUP_BITS);
 /// the identity for `y'`.
 pub(super) const ACC_BASE: [usize; 2] = [NIBBLE_BASE + NIBBLES, NIBBLE_BASE + NIBBLES + ACC_GROUPS];
 
-/// Number of bits in a bus limb.  A limb must stay below the field modulus.
-pub(super) const BUS_LIMB_BITS: usize = 30;
+/// Number of bits in a bus limb.  The canonical-form check adds a carry bit on top of a limb
+/// (`limb + carry · 2^width`), and that sum must stay below the field modulus, or the check
+/// wraps and accepts a second decomposition of the same value.
+pub(super) const BUS_LIMB_BITS: usize = 29;
 
 /// Number of limbs of a bus.
 pub(super) const BUS_LIMBS: usize = FIELD_BITS.div_ceil(BUS_LIMB_BITS);
@@ -176,6 +178,8 @@ pub(super) const BUS_Y_COLS: [usize; BUS_LIMBS] = {
 const _: () = {
     assert!(PAYLOAD_BASE - (DIGITS_COL + 1) + SCALAR_MUL_EXTRA_COLS == BUS_LIMBS);
     assert!(CANONICAL_CARRY_BASE + BUS_LIMBS <= HOT_BASE);
+    // The canonical-form check sums below `2^(BUS_LIMB_BITS + 1)`, which must not reach p.
+    assert!(1_u64 << (BUS_LIMB_BITS + 1) < 2_130_706_433);
     assert!(X_SHAPE.bits() <= HOT_BASE && Y_SHAPE.bits() <= HOT_BASE);
 };
 
@@ -407,6 +411,23 @@ pub(super) fn fill_periodic_columns(columns: &mut [Vec<KoalaBear>]) {
 mod tests {
     use super::*;
     use p3_field::PrimeField32;
+
+    /// The canonical-form check of a bus limb reads
+    /// `limb + carry · 2^width = column + addend + carry_in`.  Both sides must stay below the
+    /// field modulus, or the equation holds modulo p for a decomposition that is not the
+    /// value's own.
+    #[test]
+    fn canonical_check_cannot_wrap() {
+        let modulus = u64::from(KoalaBear::ORDER_U32);
+        for limb in 0..BUS_LIMBS {
+            let width = BUS_LIMB_BITS.min(VALUE_BITS - limb * BUS_LIMB_BITS);
+            let left = (1_u64 << width) - 1 + (1_u64 << width);
+            let right = (1_u64 << BUS_LIMB_BITS) - 1 + 19 + 1;
+            assert!(left < modulus && right < modulus, "limb {limb} can wrap");
+        }
+        // 30-bit limbs, the former choice, would wrap.
+        assert!((1_u64 << 30) - 1 + (1_u64 << 30) >= modulus);
+    }
 
     #[test]
     fn steps_cover_every_window_once() {

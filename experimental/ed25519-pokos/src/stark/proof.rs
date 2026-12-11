@@ -105,7 +105,7 @@ pub(crate) fn public_values_from_statement(
 
     let mut values = [KoalaBear::ZERO; PUBLIC_VALUE_COUNT];
     let (commit_values, key_values) = values.split_at_mut(DIGEST_LIMBS);
-    commit_values.copy_from_slice(&state_public_values(state));
+    commit_values.copy_from_slice(&state_public_values(&state));
     key_values.copy_from_slice(&public_key_values(&statement.public_key));
     values
 }

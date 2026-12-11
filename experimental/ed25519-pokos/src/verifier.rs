@@ -7,19 +7,29 @@
 
 use crate::stark::verify_seed_chain;
 use crate::{
-    DeserializeError, PROOF_FORMAT_MAGIC, SeedChainProofEnvelope, SeedChainStatement, VerifyError,
+    Context, DeserializeError, PROOF_FORMAT_MAGIC, PublicKeyBytes, SeedChainProofEnvelope,
+    SeedChainStatement, VerifyError,
 };
 
-/// Verifies a [`SeedChainProofEnvelope`].
-///
-/// The statement, context included, comes from the envelope.  The caller must check that
-/// it holds the public key and the context it expects.
+/// Verifies a [`SeedChainProofEnvelope`] for the public key and the context the caller
+/// expects.
 ///
 /// # Errors
 ///
-/// [`VerifyError::InvalidProof`] if the STARK proof is invalid or does not match
-/// `proof.statement`.
-pub fn verify_pokos(proof: &SeedChainProofEnvelope) -> Result<(), VerifyError> {
+/// - [`VerifyError::PublicKeyMismatch`] if the envelope holds another public key.
+/// - [`VerifyError::ContextMismatch`] if the envelope is bound to another context.
+/// - [`VerifyError::InvalidProof`] if the STARK proof is invalid.
+pub fn verify_pokos(
+    proof: &SeedChainProofEnvelope,
+    public_key: &PublicKeyBytes,
+    context: &Context,
+) -> Result<(), VerifyError> {
+    if proof.statement.public_key != *public_key {
+        return Err(VerifyError::PublicKeyMismatch);
+    }
+    if proof.statement.context != *context {
+        return Err(VerifyError::ContextMismatch);
+    }
     if verify_seed_chain(&proof.proof, &proof.statement) {
         Ok(())
     } else {
