@@ -24,3 +24,39 @@ pub fn select<B: Copy>(candidates: &[(B, &str)], supported: impl Fn(B) -> bool, 
     }
     candidates.iter().find(|&&(b, _)| supported(b) && self_test(b)).expect("portable always works").0
 }
+
+/// Like [`select`], but when several hardware candidates pass, times each with `bench` (one call
+/// of representative work) and picks the fastest. Used where the best choice depends on the
+/// microarchitecture rather than on the feature set (e.g. SHA-NI against AVX-512 multi-buffer
+/// SHA-256: AVX-512 wins on AMD Zen 5, SHA-NI is expected to win on Intel cores whose SHA unit is
+/// faster and whose 512-bit rotates issue on a single port). Every candidate computes identical
+/// results, so the choice only affects speed.
+pub fn select_fastest<B: Copy>(
+    candidates: &[(B, &str)],
+    supported: impl Fn(B) -> bool,
+    self_test: impl Fn(B) -> bool,
+    bench: impl Fn(B),
+) -> B {
+    if forced().is_some_and(|f| candidates.iter().any(|(_, n)| *n == f)) {
+        return select(candidates, supported, self_test);
+    }
+    let ok: Vec<B> = candidates.iter().map(|&(b, _)| b).filter(|&b| supported(b) && self_test(b)).collect();
+    if ok.len() <= 2 {
+        // One hardware candidate (or none) plus the portable fallback.
+        return ok[0];
+    }
+    let time = |b: B| {
+        (0..7)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                bench(b);
+                t.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    // The last candidate is the portable fallback: only rank the hardware ones.
+    let hw = &ok[..ok.len() - 1];
+    hw.iter().for_each(|&b| bench(b)); // warm-up (clock ramp, page faults)
+    *hw.iter().min_by_key(|&&b| time(b)).unwrap()
+}

@@ -1,6 +1,6 @@
 //! SHA-2 instantiation of the tweakable hashes (FIPS 205 section 11.2).
 
-use super::{Hasher, CHUNK};
+use super::{fill, Hasher, CHUNK};
 use crate::adrs::Adrs;
 use crate::sha2::{self, Digest, Sha256, Sha512};
 
@@ -66,6 +66,41 @@ impl<const N: usize> Sha2<N> {
         // The outputs of `PRF` and of `F` on secret chain values.
         crate::secret::wipe_nodes(&mut st);
     }
+}
+
+/// Multi-message `T_l` on one SHA-2 variant: `$block` bytes per block, `$lenbytes`-byte length
+/// field, `$each` compresses per-lane states.
+macro_rules! t_batch_impl {
+    ($adrs:ident, $data:ident, $out:ident, $mid:expr, $block:expr, $lenbytes:expr, $each:path, $words:ident) => {{
+        let len = $data.len() / $adrs.len() * N;
+        // Message after the `PK.seed` block: ADRSc || data, then padding.
+        let msg_len = 22 + len;
+        let nb = (msg_len + 1 + $lenbytes).div_ceil($block);
+        let bits = (($block + msg_len) * 8) as u128;
+        for ((ad, data), out) in $adrs.chunks(CHUNK).zip($data.chunks(CHUNK * len / N)).zip($out.chunks_mut(CHUNK)) {
+            let lanes = ad.len();
+            let mut st = [$mid; CHUNK];
+            let heads: [[u8; 22]; CHUNK] =
+                core::array::from_fn(|i| if i < lanes { ad[i].compressed() } else { [0; 22] });
+            let mut blocks = [[0u8; $block]; CHUNK];
+            for j in 0..nb {
+                for (i, b) in blocks[..lanes].iter_mut().enumerate() {
+                    *b = [0; $block];
+                    fill(b, j * $block, &heads[i], data[i * len / N..(i + 1) * len / N].as_flattened());
+                    if (j * $block..(j + 1) * $block).contains(&msg_len) {
+                        b[msg_len - j * $block] = 0x80;
+                    }
+                    if j == nb - 1 {
+                        b[$block - $lenbytes..].copy_from_slice(&bits.to_be_bytes()[16 - $lenbytes..]);
+                    }
+                }
+                $each(&mut st[..lanes], &blocks[..lanes]);
+            }
+            for (o, s) in out.iter_mut().zip(st.iter()) {
+                *o = $words(s);
+            }
+        }
+    }};
 }
 
 impl<const N: usize> Hasher<N> for Sha2<N> {
@@ -146,6 +181,14 @@ impl<const N: usize> Hasher<N> for Sha2<N> {
             h.finalize_into(&mut out);
         }
         out
+    }
+
+    fn t_batch(&self, adrs: &[Adrs], data: &[[u8; N]], out: &mut [[u8; N]]) {
+        if N == 16 {
+            t_batch_impl!(adrs, data, out, self.s256, 64, 8, sha2::compress256_each, words256);
+        } else {
+            t_batch_impl!(adrs, data, out, self.s512, 128, 16, sha2::compress512_each, words512);
+        }
     }
 
     fn prf_msg(sk_prf: &[u8; N], opt_rand: &[u8; N], msg: &[&[u8]]) -> [u8; N] {

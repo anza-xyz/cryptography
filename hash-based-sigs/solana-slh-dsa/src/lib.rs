@@ -270,13 +270,13 @@ mod tests {
     /// was chosen (e.g. because a SIMD kernel failed its self-test on this CPU).
     #[test]
     fn selected_backends() {
-        let (k, s) = (crate::keccak::backend(), crate::sha2::backend256());
-        eprintln!("keccak backend: {k:?}, sha256 backend: {s:?}");
+        let (k, s, s5) = (crate::keccak::backend(), crate::sha2::backend256(), crate::sha2::backend512());
+        eprintln!("keccak backend: {k:?}, sha256 backend: {s:?}, sha512 backend: {s5:?}");
         if std::env::var_os("SLH_REQUIRE_HW").is_some() {
             assert_ne!(k, crate::keccak::Backend::Portable);
             assert_ne!(s, crate::sha2::Backend256::Portable);
-            #[cfg(target_arch = "aarch64")]
-            assert_ne!(crate::sha2::backend512(), crate::sha2::Backend512::Portable);
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            assert_ne!(s5, crate::sha2::Backend512::Portable);
         }
     }
 
@@ -414,4 +414,62 @@ mod tests {
 pub mod __bench {
     pub use crate::keccak::permute_batch as keccak_batch;
     pub use crate::sha2::compress256_batch as sha256_batch;
+    pub use crate::sha2::compress512_batch as sha512_batch;
+
+    /// The hash backends this process selected.
+    pub fn backends() -> String {
+        format!(
+            "sha256={:?} sha512={:?} keccak={:?}",
+            crate::sha2::backend256(),
+            crate::sha2::backend512(),
+            crate::keccak::backend()
+        )
+    }
+
+    use crate::adrs::{Adrs, WOTS_HASH};
+    use crate::hash::{Hasher, Sha2, Shake};
+
+    /// Runs the tweakable hash `F` (`shake` selects the instantiation) on 16 nodes `iters` times.
+    pub fn f16<const N: usize>(shake: bool, iters: usize) -> [u8; N] {
+        fn run<S: Hasher<N>, const N: usize>(iters: usize) -> [u8; N] {
+            let hs = S::new(&[7; N]);
+            let mut ad = [Adrs::new(3, 5, WOTS_HASH); 16];
+            for (i, a) in ad.iter_mut().enumerate() {
+                a.set_chain(i as u32);
+            }
+            let mut data = [[1u8; N]; 16];
+            for j in 0..iters {
+                for a in ad.iter_mut() {
+                    a.set_hash(j as u32);
+                }
+                hs.f(&ad, &mut data);
+            }
+            data[0]
+        }
+        if shake {
+            run::<Shake<N>, N>(iters)
+        } else {
+            run::<Sha2<N>, N>(iters)
+        }
+    }
+
+    /// `H` on 16 node pairs, `iters` times.
+    pub fn h16<const N: usize>(shake: bool, iters: usize) -> [u8; N] {
+        fn run<S: Hasher<N>, const N: usize>(iters: usize) -> [u8; N] {
+            let hs = S::new(&[7; N]);
+            let ad = [Adrs::new(3, 5, WOTS_HASH); 16];
+            let mut data = [[1u8; N]; 32];
+            let mut out = [[0u8; N]; 16];
+            for _ in 0..iters {
+                hs.h(&ad, &data, &mut out);
+                data[..16].copy_from_slice(&out);
+            }
+            out[0]
+        }
+        if shake {
+            run::<Shake<N>, N>(iters)
+        } else {
+            run::<Sha2<N>, N>(iters)
+        }
+    }
 }

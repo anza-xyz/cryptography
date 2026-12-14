@@ -13,7 +13,7 @@ pure / pre-hash / internal interfaces, no dependency on any hash crate (SHA-2, S
   | target | SHA-256 | SHA-512 | Keccak-f[1600] |
   |---|---|---|---|
   | AArch64 | SHA-2 extension, 4 blocks interleaved | SHA-512 extension | SHA-3 extension (EOR3/RAX1/XAR/BCAX), 2 states |
-  | x86-64 | SHA-NI, 2 blocks interleaved | portable | AVX-512 (8 states) or AVX2 (4 states) |
+  | x86-64 | AVX-512 multi-buffer (16 blocks) or SHA-NI (2 blocks interleaved), whichever a startup timing run finds faster; AVX2 multi-buffer (8 blocks) without SHA-NI | AVX-512 (8 blocks) or AVX2 (4 blocks) multi-buffer | AVX-512 (8 states) or AVX2 (4 states) |
   | anything else | portable | portable | portable |
 
 * **Signer** is portable (same code everywhere, hardware paths are optional accelerations) and can run on several
@@ -72,17 +72,48 @@ one signature split over all 16 cores, e.g. sha2-128f 2.3 ms to 0.30 ms, sha2-12
 latency but costs some throughput (see the `ours-mt` rows of the throughput benchmark), so use it only when latency
 matters. Batch verification (`verify_batch`) scales close to linearly: sha2-128s 21k/s on one thread, 250k/s on 16.
 
+## Benchmarks (x86-64: AMD EPYC 9275F, Zen 5, 24 cores / 48 threads, median)
+
+Same harness. The x86 kernels are multi-buffer: each SIMD lane hashes its own block, so SHA-256/SHA-512/Keccak
+batches use plain integer AVX-512 (`vprold`, `vpternlogq`) instead of the SHA extensions. On Zen 5 the 16-lane
+SHA-256 kernel does a block in ~10 ns against ~15.5 ns for SHA-NI, and the 8-lane SHA-512 kernel ~24 ns against
+~210 ns portable (`cargo run --release -p solana-slh-dsa-bench --bin micro` prints the kernel rates and the selected
+backends). **Single thread** (sample):
+
+| parameter set | sign (ours) | sign (RustCrypto) | sign (PQClean C) | verify (ours) | verify (RustCrypto) | verify (PQClean C) |
+|---|---:|---:|---:|---:|---:|---:|
+| sha2-128f | **1.46 ms** | 5.93 ms | 5.08 ms | **110 µs** | 349 µs | 432 µs |
+| sha2-128s | **30.2 ms** | 123 ms | 107 ms | **41 µs** | 129 µs | 162 µs |
+| sha2-256s | **55.9 ms** | 234 ms | 180 ms | **124 µs** | 314 µs | 347 µs |
+| shake-128f | **2.86 ms** | 27.0 ms | 11.0 ms | **224 µs** | 1.60 ms | 779 µs |
+| shake-256s | **93.1 ms** | 861 ms | 338 ms | **169 µs** | 1.21 ms | 578 µs |
+
+**Throughput, 48 threads** of independent messages (`--bin throughput 48`):
+
+| parameter set | sign/s (ours) | sign/s (RustCrypto) | verify/s (ours) | verify/s (RustCrypto) |
+|---|---:|---:|---:|---:|
+| sha2-128f | **22279** | 6926 | **314085** | 119210 |
+| sha2-128s | **1067** | 331 | **764815** | 339741 |
+| sha2-256s | **588** | 154 | **271357** | 116725 |
+| shake-128f | **10588** | 917 | **140399** | 15207 |
+| shake-256s | **321** | 29 | **178671** | 21689 |
+
 ## Status / caveats
 
 * `SLH_BACKEND=<name>` forces a hash backend (`portable`, `arm-sha2`, `arm-sha512`, `neon`, `sha-ni`, `avx2`,
-  `avx512`); a forced backend that is unsupported or fails its self-test panics instead of falling back. Run the
+  `avx512`; on x86-64 `avx2`/`avx512` select the multi-buffer SHA-256, SHA-512 and Keccak kernels together); a forced backend that is unsupported or fails its self-test panics instead of falling back. Run the
   test suite with `SLH_BACKEND=portable` to check the whole library against the portable reference.
 
-* The measurements above are AArch64 only. The x86-64 kernels (SHA-NI, AVX2, AVX-512) were written and
-  type-checked (`cargo check --target x86_64-apple-darwin`) but **never executed or timed**, because the development
-  machine cannot run x86. They are guarded by the self-test described above, and CI (`.github/workflows/ci.yml`) runs
-  the full KAT suite on x86-64 with `SLH_REQUIRE_HW=1`, which fails if a hardware kernel is missing or rejected.
-  Run the benchmark on the target validator hardware before relying on x86 numbers.
+* The x86-64 numbers are from one AMD Zen 5 machine; no Intel CPU has been measured. The SHA-256 backend is chosen by
+  timing rather than by feature flags because the winner depends on the core: on Zen 5 SHA-NI is limited by the
+  throughput of `sha256rnds2`, while Intel cores with a faster SHA unit (and 512-bit rotates on a single port) are
+  expected to prefer SHA-NI. Every kernel is self-tested against the portable code on first use, and CI
+  (`.github/workflows/ci.yml`) runs the full KAT suite on x86-64 with `SLH_REQUIRE_HW=1`, which fails if a hardware
+  kernel is missing or rejected.
+* The Apple M4 tables predate the x86 work. Two changes from it also run on AArch64 and were not re-timed there:
+  WOTS+ public keys (`T_l`) are now hashed several leaves side by side, and verification advances WOTS+ chains in
+  16 lanes refilled longest-chain-first instead of step by step. Batch sizes (`LEAF_BATCH`, `FORS_BATCH`) are only
+  raised on x86-64.
 * On AArch64 the SHA-256 and Keccak kernels are within a few tens of percent of the instruction throughput of the
   M4, so further single-thread gains need fewer hash calls, which the standard does not allow.
 * The constant-time property is established by code review and the hash-work test; there is no dudect-style

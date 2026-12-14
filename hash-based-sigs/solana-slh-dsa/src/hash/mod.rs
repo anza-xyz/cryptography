@@ -24,6 +24,15 @@ pub trait Hasher<const N: usize>: Sized + Sync {
     /// `T_l(PK.seed, ADRS, M)`.
     fn t(&self, adrs: &Adrs, data: &[[u8; N]]) -> [u8; N];
 
+    /// `T_l` of several equal-length messages: message `i` is the `i`-th of `adrs.len()` equal
+    /// slices of `data`, hashed under `adrs[i]`.
+    fn t_batch(&self, adrs: &[Adrs], data: &[[u8; N]], out: &mut [[u8; N]]) {
+        let len = data.len() / adrs.len();
+        for ((a, d), o) in adrs.iter().zip(data.chunks_exact(len)).zip(out.iter_mut()) {
+            *o = self.t(a, d);
+        }
+    }
+
     /// `PRF_msg(SK.prf, opt_rand, M)` where `M` is the concatenation of `msg`.
     fn prf_msg(sk_prf: &[u8; N], opt_rand: &[u8; N], msg: &[&[u8]]) -> [u8; N];
 
@@ -46,3 +55,19 @@ pub(crate) fn tally(_blocks: usize) {
 
 /// Maximum number of inputs a backend hashes per internal chunk.
 pub(crate) const CHUNK: usize = 16;
+
+/// Copies bytes `off..off + dst.len()` of `head || body` into `dst`, leaving bytes past the end
+/// untouched.
+#[inline(always)]
+pub(crate) fn fill(dst: &mut [u8], off: usize, head: &[u8], body: &[u8]) {
+    let end = off + dst.len();
+    if off < head.len() {
+        let n = head.len().min(end) - off;
+        dst[..n].copy_from_slice(&head[off..off + n]);
+    }
+    let (b0, b1) = (off.max(head.len()) - head.len(), (end.max(head.len()) - head.len()).min(body.len()));
+    if b0 < b1 {
+        let at = (head.len() + b0) - off;
+        dst[at..at + (b1 - b0)].copy_from_slice(&body[b0..b1]);
+    }
+}

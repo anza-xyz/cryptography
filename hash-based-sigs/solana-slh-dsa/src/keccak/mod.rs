@@ -50,13 +50,19 @@ impl Backend {
 
     /// Cross-checks the backend against the portable implementation on odd-sized batches.
     fn self_test(self) -> bool {
-        let mut got: Vec<[u64; 25]> = (0..11u64)
+        let got: Vec<[u64; 25]> = (0..11u64)
             .map(|c| core::array::from_fn(|i| (i as u64 + 1 + c).wrapping_mul(0x9e37_79b9_7f4a_7c15)))
             .collect();
         let mut want = got.clone();
         want.iter_mut().for_each(portable::keccak_f1600);
-        self.permute_batch(&mut got);
-        got == want
+        // Every batch size up to 11 (every tail length of every backend).
+        let mut ok = true;
+        for n in 1..=got.len() {
+            let mut b = got[..n].to_vec();
+            self.permute_batch(&mut b);
+            ok &= b == want[..n];
+        }
+        ok
     }
 }
 

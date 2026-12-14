@@ -9,11 +9,23 @@ use std::sync::Mutex;
 
 const W: usize = 16;
 const MAX_LEN: usize = 67;
-/// WOTS+ leaves generated per batch (so each batch hashes `LEAF_BATCH * len` chains at once).
+/// WOTS+ leaves generated per batch (so each batch hashes `LEAF_BATCH * len` chains at once, and
+/// `LEAF_BATCH` public-key compressions `T_l` side by side). x86-64 uses 8 to fill the 8-lane
+/// AVX-512 SHA-512 and Keccak kernels in `T_l`.
+#[cfg(target_arch = "x86_64")]
+const LEAF_BATCH: usize = 8;
+#[cfg(not(target_arch = "x86_64"))]
 const LEAF_BATCH: usize = 4;
-/// FORS leaves generated per batch.
+/// FORS leaves generated per batch. Each batch is reduced to one node by `H` calls on 1/2, 1/4, ...
+/// of it, and the 8-lane x86-64 kernels pad every call to a multiple of 8, so x86-64 uses large
+/// batches to keep the under-filled top levels rare.
+#[cfg(target_arch = "x86_64")]
+const FORS_BATCH: usize = 64;
+#[cfg(not(target_arch = "x86_64"))]
 const FORS_BATCH: usize = 16;
-const MAX_CHUNK: usize = 16;
+const MAX_CHUNK: usize = if FORS_BATCH > LEAF_BATCH { FORS_BATCH } else { LEAF_BATCH };
+/// Lanes advanced together when verifying WOTS+ chains (a multiple of every backend's width).
+const CHAIN_LANES: usize = 16;
 /// Largest authentication path of any tree (FORS `A` <= 14, XMSS height <= 9).
 const MAX_AUTH: usize = 16;
 /// Most subtrees one XMSS tree is split into (`2^s` with `HP - s >= 1`, `HP <= 9`).
@@ -85,29 +97,54 @@ impl<S: Hasher<N>, const N: usize, const H: usize, const D: usize, const A: usiz
     pub const SIG_LEN: usize = N + Self::FORS_SIG_LEN + D * Self::XMSS_SIG_LEN;
 
     /// Runs `chains` where chain `i` advances from step `start[i]` for `steps[i]` steps.
+    ///
+    /// The chains have different lengths, so rather than hashing step by step (where early steps
+    /// have few active chains) this keeps [`CHAIN_LANES`] lanes busy: every call advances each
+    /// lane by one step, and a finished chain's lane is refilled from a queue ordered longest
+    /// first, so the last calls are not left with a single long chain.
     fn chains(hs: &S, base: &Adrs, data: &mut [[u8; N]], start: &[u8], steps: &[u8]) {
-        let len = data.len();
-        let mut idx = [0usize; MAX_LEN];
-        let mut ad = [Adrs::default(); MAX_LEN];
-        let mut tmp = [[0u8; N]; MAX_LEN];
-        for j in 0..(W - 1) as u8 {
-            let mut cnt = 0;
-            for i in 0..len {
-                if start[i] <= j && j < start[i] + steps[i] {
-                    idx[cnt] = i;
-                    ad[cnt] = *base;
-                    ad[cnt].set_chain(i as u32);
-                    ad[cnt].set_hash(j as u32);
-                    tmp[cnt] = data[i];
-                    cnt += 1;
+        let mut queue = [0usize; MAX_LEN];
+        let mut queued = 0;
+        for s in (1..W as u8).rev() {
+            for (i, _) in steps.iter().enumerate().filter(|&(_, &st)| st == s) {
+                queue[queued] = i;
+                queued += 1;
+            }
+        }
+        let mut chain = [0usize; CHAIN_LANES];
+        let mut left = [0u8; CHAIN_LANES];
+        let mut ad = [Adrs::default(); CHAIN_LANES];
+        let mut val = [[0u8; N]; CHAIN_LANES];
+        let (mut next, mut active) = (0, 0);
+        loop {
+            while active < CHAIN_LANES && next < queued {
+                let i = queue[next];
+                next += 1;
+                chain[active] = i;
+                left[active] = steps[i];
+                ad[active] = *base;
+                ad[active].set_chain(i as u32);
+                ad[active].set_hash(start[i] as u32);
+                val[active] = data[i];
+                active += 1;
+            }
+            if active == 0 {
+                return;
+            }
+            hs.f(&ad[..active], &mut val[..active]);
+            // Advance every lane; a finished one takes the last active lane's place.
+            let mut k = 0;
+            while k < active {
+                left[k] -= 1;
+                if left[k] == 0 {
+                    data[chain[k]] = val[k];
+                    active -= 1;
+                    (chain[k], left[k], ad[k], val[k]) = (chain[active], left[active], ad[active], val[active]);
+                } else {
+                    let hash = ad[k].0[7];
+                    ad[k].set_hash(hash + 1);
+                    k += 1;
                 }
-            }
-            if cnt == 0 {
-                continue;
-            }
-            hs.f(&ad[..cnt], &mut tmp[..cnt]);
-            for k in 0..cnt {
-                data[idx[k]] = tmp[k];
             }
         }
     }
@@ -160,11 +197,12 @@ impl<S: Hasher<N>, const N: usize, const H: usize, const D: usize, const A: usiz
             hs.f(&ad[..total], &mut buf[..total]);
             record(j as usize + 1, &buf);
         }
-        for l in 0..out.len() {
-            let mut pk = Adrs::new(layer, tree, WOTS_PK);
-            pk.set_keypair((start + l) as u32);
-            out[l] = hs.t(&pk, &buf[l * len..(l + 1) * len]);
+        let mut pk = [Adrs::default(); LEAF_BATCH];
+        for (l, a) in pk[..out.len()].iter_mut().enumerate() {
+            *a = Adrs::new(layer, tree, WOTS_PK);
+            a.set_keypair((start + l) as u32);
         }
+        hs.t_batch(&pk[..out.len()], &buf[..total], out);
         // `buf` held `PRF` outputs and chain values derived from them.
         crate::secret::wipe_nodes(&mut buf[..total]);
     }

@@ -7,6 +7,8 @@ mod consts;
 mod portable;
 #[cfg(target_arch = "x86_64")]
 mod x86;
+#[cfg(target_arch = "x86_64")]
+mod x86_mb;
 
 use std::sync::OnceLock;
 
@@ -30,6 +32,13 @@ pub enum Backend256 {
     ArmSha2,
     #[cfg(target_arch = "x86_64")]
     ShaNi,
+    /// AVX-512 multi-buffer (16 blocks) for batches; SHA-NI (if present) for short tails and
+    /// streaming.
+    #[cfg(target_arch = "x86_64")]
+    Avx512,
+    /// AVX2 multi-buffer (8 blocks) for batches; SHA-NI (if present) for short tails and streaming.
+    #[cfg(target_arch = "x86_64")]
+    Avx2,
 }
 
 impl Backend256 {
@@ -40,6 +49,10 @@ impl Backend256 {
             Backend256::ArmSha2 => aarch64::available(),
             #[cfg(target_arch = "x86_64")]
             Backend256::ShaNi => x86::available(),
+            #[cfg(target_arch = "x86_64")]
+            Backend256::Avx512 => x86_mb::avx512_available(),
+            #[cfg(target_arch = "x86_64")]
+            Backend256::Avx2 => x86_mb::avx2_available(),
         }
     }
 
@@ -51,41 +64,102 @@ impl Backend256 {
             Backend256::ArmSha2 => unsafe { aarch64::compress256(state, blocks) },
             #[cfg(target_arch = "x86_64")]
             Backend256::ShaNi => unsafe { x86::compress256(state, blocks) },
+            #[cfg(target_arch = "x86_64")]
+            Backend256::Avx512 | Backend256::Avx2 => {
+                if x86::available() {
+                    unsafe { x86::compress256(state, blocks) }
+                } else {
+                    portable::compress256(state, blocks)
+                }
+            }
+        }
+    }
+
+    /// Compresses block `i` into `out[i]`; with `init` set every output first gets that state,
+    /// otherwise each output already holds its own chain's state.
+    fn compress_many(self, init: Option<&[u32; 8]>, blocks: &[[u8; 64]], out: &mut [[u32; 8]]) {
+        if let Some(init) = init {
+            if !matches!(self, Backend256::Portable) {
+                return self.compress_batch(init, blocks, out);
+            }
+            out.iter_mut().for_each(|o| *o = *init);
+        }
+        // SAFETY (all arms): `supported()` was checked before this backend was selected.
+        match self {
+            #[cfg(target_arch = "x86_64")]
+            Backend256::ShaNi => unsafe { x86::compress256_each(out, blocks) },
+            #[cfg(target_arch = "x86_64")]
+            Backend256::Avx512 | Backend256::Avx2 => {
+                let done = unsafe { self.mb(x86_mb::Init::Each, blocks, out) };
+                if done < blocks.len() {
+                    unsafe { x86::compress256_each(&mut out[done..], &blocks[done..]) };
+                }
+            }
+            _ => {
+                for (b, o) in blocks.iter().zip(out.iter_mut()) {
+                    self.compress(o, b);
+                }
+            }
+        }
+    }
+
+    /// Multi-buffer part of the AVX backends: returns how many blocks it did. A short tail is left
+    /// to SHA-NI when there is one, else it is padded to a full group.
+    ///
+    /// Safety: `self` is `Avx512` or `Avx2` and supported.
+    #[cfg(target_arch = "x86_64")]
+    unsafe fn mb(self, init: x86_mb::Init<'_, u32>, blocks: &[[u8; 64]], out: &mut [[u32; 8]]) -> usize {
+        let sha_ni = x86::available();
+        if self == Backend256::Avx512 {
+            x86_mb::compress256_avx512(init, blocks, out, if sha_ni { x86_mb::PAD_MIN_X16 } else { 0 })
+        } else {
+            x86_mb::compress256_avx2(init, blocks, out, if sha_ni { x86_mb::PAD_MIN_X8 } else { 0 })
         }
     }
 
     fn compress_batch(self, init: &[u32; 8], blocks: &[[u8; 64]], out: &mut [[u32; 8]]) {
         // SAFETY (all arms): `supported()` was checked before this backend was selected.
         match self {
-            Backend256::Portable => {
-                for (b, o) in blocks.iter().zip(out.iter_mut()) {
-                    *o = *init;
-                    portable::compress256(o, b);
-                }
-            }
+            Backend256::Portable => self.compress_many(Some(init), blocks, out),
             #[cfg(target_arch = "aarch64")]
             Backend256::ArmSha2 => unsafe { aarch64::compress256_batch(init, blocks, out) },
             #[cfg(target_arch = "x86_64")]
             Backend256::ShaNi => unsafe { x86::compress256_batch(init, blocks, out) },
+            #[cfg(target_arch = "x86_64")]
+            Backend256::Avx512 | Backend256::Avx2 => {
+                let done = unsafe { self.mb(x86_mb::Init::Same(init), blocks, out) };
+                if done < blocks.len() {
+                    unsafe { x86::compress256_batch(init, &blocks[done..], &mut out[done..]) };
+                }
+            }
         }
     }
 
-    /// Cross-checks the backend against the portable implementation (odd batch sizes included).
+    /// Cross-checks the backend against the portable implementation, for every batch size up to
+    /// 37 (full groups plus every tail length of every backend), shared and per-block states.
     fn self_test(self) -> bool {
         let init: [u32; 8] = core::array::from_fn(|i| 0x9e37_79b9u32.wrapping_mul(i as u32 + 1));
         let blocks: Vec<[u8; 64]> =
-            (0..7u8).map(|c| core::array::from_fn(|i| (i as u8).wrapping_mul(31).wrapping_add(c))).collect();
-        let mut got = vec![[0u32; 8]; blocks.len()];
-        self.compress_batch(&init, &blocks, &mut got);
+            (0..37u8).map(|c| core::array::from_fn(|i| (i as u8).wrapping_mul(31).wrapping_add(c))).collect();
+        let starts: Vec<[u32; 8]> =
+            (0..37u32).map(|c| core::array::from_fn(|i| (i as u32 + 7 * c).wrapping_mul(0x85eb_ca6b))).collect();
+        let mut ok = true;
+        for n in 1..=blocks.len() {
+            let mut got = vec![[0u32; 8]; n];
+            self.compress_many(Some(&init), &blocks[..n], &mut got);
+            let mut each = starts[..n].to_vec();
+            self.compress_many(None, &blocks[..n], &mut each);
+            for i in 0..n {
+                let (mut want, mut want_each) = (init, starts[i]);
+                portable::compress256(&mut want, &blocks[i]);
+                portable::compress256(&mut want_each, &blocks[i]);
+                ok &= got[i] == want && each[i] == want_each;
+            }
+        }
         let mut multi = init;
         self.compress(&mut multi, blocks.concat().as_slice());
         let mut want_multi = init;
         portable::compress256(&mut want_multi, blocks.concat().as_slice());
-        let ok = blocks.iter().zip(&got).all(|(b, g)| {
-            let mut want = init;
-            portable::compress256(&mut want, b);
-            want == *g
-        });
         ok && multi == want_multi
     }
 }
@@ -97,10 +171,24 @@ pub fn backend256() -> Backend256 {
             #[cfg(target_arch = "aarch64")]
             (Backend256::ArmSha2, "arm-sha2"),
             #[cfg(target_arch = "x86_64")]
+            (Backend256::Avx512, "avx512"),
+            #[cfg(target_arch = "x86_64")]
             (Backend256::ShaNi, "sha-ni"),
+            #[cfg(target_arch = "x86_64")]
+            (Backend256::Avx2, "avx2"),
             (Backend256::Portable, "portable"),
         ];
-        crate::backend::select(&candidates, Backend256::supported, Backend256::self_test)
+        // Representative work: the 16-wide batches that dominate signing, plus short tails.
+        let blocks = [[0x5au8; 64]; 64];
+        let bench = |b: Backend256| {
+            let mut out = [[0u32; 8]; 64];
+            for _ in 0..8 {
+                b.compress_batch(&Sha256::IV, &blocks, &mut out);
+                b.compress_batch(&Sha256::IV, &blocks[..6], &mut out[..6]);
+                core::hint::black_box(&mut out);
+            }
+        };
+        crate::backend::select_fastest(&candidates, Backend256::supported, Backend256::self_test, bench)
     })
 }
 
@@ -116,6 +204,12 @@ pub enum Backend512 {
     Portable,
     #[cfg(target_arch = "aarch64")]
     ArmSha512,
+    /// AVX-512 multi-buffer (8 blocks) for batches; portable for streaming.
+    #[cfg(target_arch = "x86_64")]
+    Avx512,
+    /// AVX2 multi-buffer (4 blocks) for batches; portable for streaming.
+    #[cfg(target_arch = "x86_64")]
+    Avx2,
 }
 
 impl Backend512 {
@@ -124,6 +218,10 @@ impl Backend512 {
             Backend512::Portable => true,
             #[cfg(target_arch = "aarch64")]
             Backend512::ArmSha512 => aarch64::available512(),
+            #[cfg(target_arch = "x86_64")]
+            Backend512::Avx512 => x86_mb::avx512_available(),
+            #[cfg(target_arch = "x86_64")]
+            Backend512::Avx2 => x86_mb::avx2_available(),
         }
     }
 
@@ -133,20 +231,33 @@ impl Backend512 {
             Backend512::Portable => portable::compress512(state, blocks),
             #[cfg(target_arch = "aarch64")]
             Backend512::ArmSha512 => unsafe { aarch64::compress512(state, blocks) },
+            #[cfg(target_arch = "x86_64")]
+            Backend512::Avx512 | Backend512::Avx2 => portable::compress512(state, blocks),
         }
     }
 
-    fn compress_batch(self, init: &[u64; 8], blocks: &[[u8; 128]], out: &mut [[u64; 8]]) {
-        // SAFETY: `supported()` was checked before this backend was selected.
-        match self {
-            Backend512::Portable => {
+    /// As [`Backend256::compress_many`].
+    fn compress_many(self, init: Option<&[u64; 8]>, blocks: &[[u8; 128]], out: &mut [[u64; 8]]) {
+        // SAFETY (all arms): `supported()` was checked before this backend was selected.
+        match (self, init) {
+            #[cfg(target_arch = "aarch64")]
+            (Backend512::ArmSha512, Some(init)) => unsafe { aarch64::compress512_batch(init, blocks, out) },
+            #[cfg(target_arch = "x86_64")]
+            (Backend512::Avx512, init) => unsafe {
+                x86_mb::compress512_avx512(init.map_or(x86_mb::Init::Each, x86_mb::Init::Same), blocks, out)
+            },
+            #[cfg(target_arch = "x86_64")]
+            (Backend512::Avx2, init) => unsafe {
+                x86_mb::compress512_avx2(init.map_or(x86_mb::Init::Each, x86_mb::Init::Same), blocks, out)
+            },
+            _ => {
                 for (b, o) in blocks.iter().zip(out.iter_mut()) {
-                    *o = *init;
-                    portable::compress512(o, b);
+                    if let Some(init) = init {
+                        *o = *init;
+                    }
+                    self.compress(o, b);
                 }
             }
-            #[cfg(target_arch = "aarch64")]
-            Backend512::ArmSha512 => unsafe { aarch64::compress512_batch(init, blocks, out) },
         }
     }
 
@@ -157,16 +268,25 @@ impl Backend512 {
         let (mut got, mut want) = (init, init);
         self.compress(&mut got, &data);
         portable::compress512(&mut want, &data);
+        let mut ok = got == want;
         let blocks: Vec<[u8; 128]> =
-            (0..7u8).map(|c| core::array::from_fn(|i| (i as u8).wrapping_mul(29).wrapping_add(c))).collect();
-        let mut batch = vec![[0u64; 8]; blocks.len()];
-        self.compress_batch(&init, &blocks, &mut batch);
-        let batch_ok = blocks.iter().zip(&batch).all(|(b, g)| {
-            let mut want = init;
-            portable::compress512(&mut want, b);
-            want == *g
-        });
-        got == want && batch_ok
+            (0..19u8).map(|c| core::array::from_fn(|i| (i as u8).wrapping_mul(29).wrapping_add(c))).collect();
+        let starts: Vec<[u64; 8]> = (0..19u64)
+            .map(|c| core::array::from_fn(|i| (i as u64 + 7 * c).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)))
+            .collect();
+        for n in 1..=blocks.len() {
+            let mut got = vec![[0u64; 8]; n];
+            self.compress_many(Some(&init), &blocks[..n], &mut got);
+            let mut each = starts[..n].to_vec();
+            self.compress_many(None, &blocks[..n], &mut each);
+            for i in 0..n {
+                let (mut want, mut want_each) = (init, starts[i]);
+                portable::compress512(&mut want, &blocks[i]);
+                portable::compress512(&mut want_each, &blocks[i]);
+                ok &= got[i] == want && each[i] == want_each;
+            }
+        }
+        ok
     }
 }
 
@@ -176,6 +296,10 @@ pub fn backend512() -> Backend512 {
         let candidates = [
             #[cfg(target_arch = "aarch64")]
             (Backend512::ArmSha512, "arm-sha512"),
+            #[cfg(target_arch = "x86_64")]
+            (Backend512::Avx512, "avx512"),
+            #[cfg(target_arch = "x86_64")]
+            (Backend512::Avx2, "avx2"),
             (Backend512::Portable, "portable"),
         ];
         crate::backend::select(&candidates, Backend512::supported, Backend512::self_test)
@@ -199,7 +323,21 @@ pub fn compress256_batch(init: &[u32; 8], blocks: &[[u8; 64]], out: &mut [[u32; 
 pub fn compress512_batch(init: &[u64; 8], blocks: &[[u8; 128]], out: &mut [[u64; 8]]) {
     debug_assert_eq!(blocks.len(), out.len());
     crate::hash::tally(blocks.len());
-    backend512().compress_batch(init, blocks, out);
+    backend512().compress_many(Some(init), blocks, out);
+}
+
+/// Compresses block `i` into `states[i]` for every `i` (independent hash chains).
+pub fn compress256_each(states: &mut [[u32; 8]], blocks: &[[u8; 64]]) {
+    debug_assert_eq!(blocks.len(), states.len());
+    crate::hash::tally(blocks.len());
+    backend256().compress_many(None, blocks, states);
+}
+
+/// Compresses block `i` into `states[i]` for every `i` (independent hash chains).
+pub fn compress512_each(states: &mut [[u64; 8]], blocks: &[[u8; 128]]) {
+    debug_assert_eq!(blocks.len(), states.len());
+    crate::hash::tally(blocks.len());
+    backend512().compress_many(None, blocks, states);
 }
 
 macro_rules! sha_impl {
