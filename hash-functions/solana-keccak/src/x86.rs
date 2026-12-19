@@ -233,7 +233,7 @@ mod tests {
     fn kernels_match_portable() {
         for (name, kernel, width) in available() {
             let mut states: Vec<[u64; 25]> = (0..width as u64)
-                .map(|s| core::array::from_fn(|i| ((s + 1) * 0x9e37_79b9_7f4a_7c15) ^ i as u64))
+                .map(|s| core::array::from_fn(|i| (s + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ i as u64))
                 .collect();
             let mut want = states.clone();
             want.iter_mut().for_each(crate::portable::keccak_f1600);
