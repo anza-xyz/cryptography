@@ -1777,6 +1777,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-keccak"
+version = "0.1.0"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "hex",
+ "zeroize",
+]
+
+[[package]]
 name = "solana-secp256r1"
 version = "0.1.0"
 dependencies = [
