@@ -68,10 +68,10 @@ fn micro() {
         let mut b = a;
         poly::decompose(&mut b, &mut low, P::GAMMA2)
     });
-    let hint = Poly(core::array::from_fn(|i| (i % 7 == 0) as i32));
+    let hint: [u8; 20] = core::array::from_fn(|i| 12 * i as u8);
     time("use_hint", || {
         let mut b = a;
-        poly::use_hint(black_box(&mut b), &hint, P::GAMMA2)
+        poly::use_hint(black_box(&mut b), black_box(&hint), P::GAMMA2)
     });
     time("exceeds", || {
         black_box(poly::exceeds(black_box(&a), 1000));

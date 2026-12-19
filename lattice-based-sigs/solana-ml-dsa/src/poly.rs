@@ -127,22 +127,23 @@ pub fn make_hint(low: &mut Poly, high: &Poly, gamma2: i32) -> usize {
     ones
 }
 
-/// `UseHint` (Algorithm 40) for every coefficient of `a` in `(-Q, Q)`; `a` becomes the corrected
-/// high part. Not constant time: verification only.
+/// `UseHint` (Algorithm 40) for every coefficient of `a` in `(-Q, Q)`, with the hint one at the
+/// coefficients listed in `positions` and zero elsewhere; `a` becomes the corrected high part.
+/// Not constant time: verification only.
 #[inline]
-pub fn use_hint(a: &mut Poly, hint: &Poly, gamma2: i32) {
-    // Without branches, so that the loop is vectorized.
-    for (x, &h) in a.0.iter_mut().zip(&hint.0) {
+pub fn use_hint(a: &mut Poly, positions: &[u8], gamma2: i32) {
+    // A hint has few ones. Each of those coefficients is replaced by a value whose high part is
+    // the corrected one, a multiple of 2 gamma2, and then one loop that the compiler vectorizes
+    // takes the high part of everything.
+    let m = (Q - 1) / (2 * gamma2);
+    for &position in positions {
+        let x = &mut a.0[position as usize];
         let (high, low) = decompose_coeff(caddq(*x), gamma2);
-        // One up if the low part is positive, one down otherwise, where the hint is set.
-        let moved = high + h * (1 - 2 * ((low - 1) >> 31 & 1));
-        *x = if gamma2 == (Q - 1) / 32 {
-            moved & 15
-        } else {
-            // Modulo 44: -1 becomes 43 and 44 becomes 0.
-            let moved = moved + (moved >> 31 & 44);
-            moved - ((43 - moved) >> 31 & 44)
-        };
+        let moved = if low > 0 { high + 1 } else { high - 1 };
+        *x = moved.rem_euclid(m) * 2 * gamma2;
+    }
+    for x in &mut a.0 {
+        *x = decompose_coeff(caddq(*x), gamma2).0;
     }
 }
 
@@ -184,9 +185,9 @@ mod tests {
                 for hint_bit in [0, 1] {
                     let mut a = Poly::ZERO;
                     a.0[..chunk.len()].copy_from_slice(chunk);
-                    let hint = Poly([hint_bit; N]);
+                    let positions: std::vec::Vec<u8> = (0..=255).filter(|_| hint_bit == 1).collect();
                     let input = a;
-                    use_hint(&mut a, &hint, gamma2);
+                    use_hint(&mut a, &positions, gamma2);
                     for (&r, &got) in input.0.iter().zip(&a.0) {
                         let (r1, r0) = decompose_spec(r, gamma2);
                         let want = match (hint_bit, r0 > 0) {

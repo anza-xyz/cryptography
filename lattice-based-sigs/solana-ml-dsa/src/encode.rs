@@ -134,24 +134,29 @@ pub fn pack_hint<P: ParameterSet>(out: &mut [u8], hint: &[Poly]) {
     }
 }
 
-/// `HintBitUnpack` (Algorithm 21). Returns `false` for a malformed encoding.
-pub fn unpack_hint<P: ParameterSet>(hint: &mut [Poly], input: &[u8]) -> bool {
+/// Whether `input` is a well-formed hint encoding, by the checks of `HintBitUnpack`
+/// (Algorithm 21). The encoding is itself the form in which the hint is used: see
+/// [`hint_positions`].
+pub fn hint_is_valid<P: ParameterSet>(input: &[u8]) -> bool {
     let mut count = 0;
-    for (i, h) in hint.iter_mut().enumerate() {
-        *h = Poly::ZERO;
-        let end = input[P::OMEGA + i] as usize;
+    for &end in &input[P::OMEGA..] {
+        let end = end as usize;
         if end < count || end > P::OMEGA {
             return false;
         }
-        for pos in count..end {
-            if pos > count && input[pos - 1] >= input[pos] {
-                return false;
-            }
-            h.0[input[pos] as usize] = 1;
+        if !input[count..end].is_sorted_by(|a, b| a < b) {
+            return false;
         }
         count = end;
     }
     input[count..P::OMEGA].iter().all(|&b| b == 0)
+}
+
+/// The indices of the coefficients of polynomial `row` whose hint is one, from an encoding that
+/// passed [`hint_is_valid`].
+pub fn hint_positions<P: ParameterSet>(input: &[u8], row: usize) -> &[u8] {
+    let start = if row == 0 { 0 } else { input[P::OMEGA + row - 1] as usize };
+    &input[start..input[P::OMEGA + row] as usize]
 }
 
 #[cfg(test)]
@@ -207,24 +212,24 @@ mod tests {
         hint[2].0[0] = 1;
         let mut buf = [0u8; 84];
         pack_hint::<P>(&mut buf, &hint);
-        let mut back = [Poly::ZERO; 4];
-        assert!(unpack_hint::<P>(&mut back, &buf));
-        assert!(hint.iter().zip(&back).all(|(a, b)| a.0 == b.0));
+        assert!(hint_is_valid::<P>(&buf));
+        let positions: [&[u8]; 4] = core::array::from_fn(|row| hint_positions::<P>(&buf, row));
+        assert_eq!(positions, [&[3, 250][..], &[], &[0], &[]]);
 
         let mut unsorted = buf;
         unsorted.swap(0, 1);
-        assert!(!unpack_hint::<P>(&mut back, &unsorted));
+        assert!(!hint_is_valid::<P>(&unsorted));
         let mut repeated = buf;
         repeated[1] = repeated[0];
-        assert!(!unpack_hint::<P>(&mut back, &repeated));
+        assert!(!hint_is_valid::<P>(&repeated));
         let mut trailing = buf;
         trailing[10] = 1;
-        assert!(!unpack_hint::<P>(&mut back, &trailing));
+        assert!(!hint_is_valid::<P>(&trailing));
         let mut decreasing = buf;
         decreasing[80 + 3] = 2;
-        assert!(!unpack_hint::<P>(&mut back, &decreasing));
+        assert!(!hint_is_valid::<P>(&decreasing));
         let mut too_many = buf;
         too_many[80 + 3] = 81;
-        assert!(!unpack_hint::<P>(&mut back, &too_many));
+        assert!(!hint_is_valid::<P>(&too_many));
     }
 }

@@ -629,8 +629,7 @@ impl<P: ParameterSet> VerifyingKey<P> {
             }
             ntt::forward(poly);
         }
-        let mut hint = P::VecK::zeroed();
-        if !encode::unpack_hint::<P>(hint.as_mut(), hint_bytes) {
+        if !encode::hint_is_valid::<P>(hint_bytes) {
             return Err(Error::InvalidSignature);
         }
         // The challenge and the message representative are unrelated hashes: one Keccak call
@@ -650,11 +649,11 @@ impl<P: ParameterSet> VerifyingKey<P> {
         let mut packed = [0u8; packed_len(6)];
         let packed = &mut packed[..packed_len(encode::w1_bits::<P>())];
         let mut w = Poly::ZERO;
-        for ((row, t1), hint) in self.matrix.as_ref().chunks_exact(P::L).zip(self.t1.as_ref()).zip(hint.as_ref()) {
+        for (i, (row, t1)) in self.matrix.as_ref().chunks_exact(P::L).zip(self.t1.as_ref()).enumerate() {
             // One sum for the whole row: the key stores `t1` negated.
             ntt::dot_plus(&mut w, row, z.as_ref(), &c, t1);
             ntt::inverse_to_montgomery(&mut w);
-            poly::use_hint(&mut w, hint, P::GAMMA2);
+            poly::use_hint(&mut w, encode::hint_positions::<P>(hint_bytes, i), P::GAMMA2);
             encode::pack_w1::<P>(packed, &w);
             xof.update(packed);
         }
