@@ -11,10 +11,9 @@ use {
     zeroize::Zeroize,
 };
 
-/// Polynomials of `A` sampled together: every Keccak backend permutes a divisor of 8 states.
-const BATCH_A: usize = 8;
-/// Secret polynomials sampled together. Smaller, so that the short vectors waste no permutation.
-const BATCH_S: usize = 4;
+/// Polynomials sampled together: a whole vector of any parameter set, and as many states as the
+/// widest Keccak backend permutes at once.
+const BATCH: usize = 8;
 
 /// Appends coefficients below `Q` taken from 3-byte chunks of `bytes` until `a` is full; returns
 /// the new count.
@@ -39,18 +38,18 @@ use reject_uniform_scalar as reject_uniform;
 pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32]) {
     // 280 candidates, each accepted with probability 0.999: one more block is almost never needed.
     const FIRST: usize = 5 * RATE_SHAKE128;
-    let mut seeds = [[0u8; 34]; BATCH_A];
-    let mut bufs = [[0u8; FIRST]; BATCH_A];
-    for (chunk_index, chunk) in matrix.chunks_mut(BATCH_A).enumerate() {
+    let mut seeds = [[0u8; 34]; BATCH];
+    let mut bufs = [[0u8; FIRST]; BATCH];
+    for (chunk_index, chunk) in matrix.chunks_mut(BATCH).enumerate() {
         let n = chunk.len();
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
-            let index = chunk_index * BATCH_A + i;
+            let index = chunk_index * BATCH + i;
             seed[..32].copy_from_slice(rho);
             seed[32] = (index % P::L) as u8;
             seed[33] = (index / P::L) as u8;
         }
-        let mut xof = SpongeBatch::<BATCH_A>::shake128(&seeds.each_ref().map(|s| &s[..])[..n]);
-        let mut counts = [0; BATCH_A];
+        let mut xof = SpongeBatch::<BATCH>::shake128(&seeds.each_ref().map(|s| &s[..])[..n]);
+        let mut counts = [0; BATCH];
         let mut len = FIRST;
         while counts[..n].iter().any(|&c| c < N) {
             xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..len])[..n]);
@@ -91,16 +90,16 @@ fn reject_bounded(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) ->
 /// the standard, but nothing about the accepted coefficients.
 pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: usize) {
     const FIRST: usize = 2 * RATE_SHAKE256;
-    let mut seeds = [[0u8; 66]; BATCH_S];
-    let mut bufs = [[0u8; FIRST]; BATCH_S];
-    for (chunk_index, chunk) in s.chunks_mut(BATCH_S).enumerate() {
+    let mut seeds = [[0u8; 66]; BATCH];
+    let mut bufs = [[0u8; FIRST]; BATCH];
+    for (chunk_index, chunk) in s.chunks_mut(BATCH).enumerate() {
         let n = chunk.len();
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
             seed[..64].copy_from_slice(rho_prime);
-            seed[64..].copy_from_slice(&((first + chunk_index * BATCH_S + i) as u16).to_le_bytes());
+            seed[64..].copy_from_slice(&((first + chunk_index * BATCH + i) as u16).to_le_bytes());
         }
-        let mut xof = SpongeBatch::<BATCH_S>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
-        let mut counts = [0; BATCH_S];
+        let mut xof = SpongeBatch::<BATCH>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
+        let mut counts = [0; BATCH];
         let mut len = FIRST;
         while counts[..n].iter().any(|&c| c < N) {
             xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..len])[..n]);
@@ -119,16 +118,16 @@ pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], rho_second: &[u8; 64], kappa
     // Enough blocks for 20 bits per coefficient.
     const LEN: usize = 5 * RATE_SHAKE256;
     let packed = packed_len(z_bits::<P>());
-    let mut seeds = [[0u8; 66]; BATCH_S];
-    let mut bufs = [[0u8; LEN]; BATCH_S];
-    for (chunk_index, chunk) in y.chunks_mut(BATCH_S).enumerate() {
+    let mut seeds = [[0u8; 66]; BATCH];
+    let mut bufs = [[0u8; LEN]; BATCH];
+    for (chunk_index, chunk) in y.chunks_mut(BATCH).enumerate() {
         let n = chunk.len();
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
             seed[..64].copy_from_slice(rho_second);
-            let counter = kappa.wrapping_add((chunk_index * BATCH_S + i) as u16);
+            let counter = kappa.wrapping_add((chunk_index * BATCH + i) as u16);
             seed[64..].copy_from_slice(&counter.to_le_bytes());
         }
-        let mut xof = SpongeBatch::<BATCH_S>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
+        let mut xof = SpongeBatch::<BATCH>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
         xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..])[..n]);
         for (poly, buf) in chunk.iter_mut().zip(&bufs) {
             unpack_z::<P>(poly, &buf[..packed]);
