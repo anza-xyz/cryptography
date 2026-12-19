@@ -62,12 +62,11 @@ unsafe fn permute2(s0: &mut State, s1: &mut State) {
 #[target_feature(enable = "sha3,neon")]
 unsafe fn permute3(s0: &mut State, s1: &mut State, s2: &mut State) {
     let mut a = load(s0, s1);
-    let mut b = *s2;
+    // The third state is permuted where it lies and not in a copy, which would have to be wiped.
     for rc in RC {
         keccak_round!(a, vdupq_n_u64(rc));
-        portable::round(&mut b, rc);
+        portable::round(s2, rc);
     }
-    *s2 = b;
     store(&a, s0, s1);
 }
 
