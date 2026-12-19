@@ -9,7 +9,6 @@ use {
         sparse::{self, Offsets},
     },
     solana_keccak::{Sponge, SpongeBatch, RATE_SHAKE256},
-    zeroize::Zeroize,
 };
 
 /// Polynomials sampled together: a whole vector of any parameter set, and as many states as the
@@ -147,7 +146,7 @@ pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: us
             });
         }
     }
-    seeds.as_flattened_mut().zeroize();
+    crate::ct::wipe(seeds.as_flattened_mut());
 }
 
 /// The sponge output of `ExpandMask`: enough blocks for 20 bits per coefficient of every
@@ -165,7 +164,7 @@ impl MaskBytes {
 
 impl Drop for MaskBytes {
     fn drop(&mut self) {
-        self.0.as_flattened_mut().zeroize();
+        crate::ct::wipe(self.0.as_flattened_mut());
     }
 }
 
@@ -200,7 +199,7 @@ pub fn squeeze_mask<P: ParameterSet>(
         }
         first += n;
     }
-    seeds.as_flattened_mut().zeroize();
+    crate::ct::wipe(seeds.as_flattened_mut());
 }
 
 /// The second half of `ExpandMask`: the vector `y` of the bytes of [`squeeze_mask`].

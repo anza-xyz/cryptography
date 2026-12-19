@@ -19,6 +19,34 @@ pub fn classify<T: ?Sized>(value: &T) {
     valgrind::request(valgrind::MAKE_MEM_UNDEFINED, value);
 }
 
+/// Overwrites `bytes` with zeros the way `zeroize` does, with volatile writes followed by a
+/// compiler fence, but in large aligned writes where it can. `zeroize` writes a byte slice one
+/// byte at a time, about a byte per cycle; a volatile write of an aligned kilobyte compiles to
+/// wide stores, several times faster.
+pub fn wipe(bytes: &mut [u8]) {
+    #[repr(C, align(64))]
+    struct Large([u8; 1024]);
+    #[repr(C, align(64))]
+    struct Small([u8; 64]);
+    let head = bytes.as_ptr().align_offset(64).min(bytes.len());
+    let (head, rest) = bytes.split_at_mut(head);
+    let (large, rest) = rest.as_chunks_mut::<1024>();
+    let (small, tail) = rest.as_chunks_mut::<64>();
+    for block in large {
+        // SAFETY: `block` starts at a multiple of 64 and holds 1024 bytes: a valid `Large`.
+        unsafe { core::ptr::write_volatile(block.as_mut_ptr().cast::<Large>(), Large([0; 1024])) };
+    }
+    for block in small {
+        // SAFETY: `block` starts at a multiple of 64 and holds 64 bytes: a valid `Small`.
+        unsafe { core::ptr::write_volatile(block.as_mut_ptr().cast::<Small>(), Small([0; 64])) };
+    }
+    for byte in head.iter_mut().chain(tail) {
+        // SAFETY: `byte` is a valid `u8`.
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
 #[cfg(feature = "ct-testing")]
 mod valgrind {
     /// Memcheck client requests (`memcheck.h`): the tool base `'M' 'C'` plus the request index.
@@ -61,5 +89,22 @@ mod valgrind {
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         let _ = args;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn wipe_clears_exactly_the_slice() {
+        let mut buf = [0xa5u8; 3000];
+        for start in [0, 1, 63, 64, 65, 100] {
+            for len in [0, 1, 63, 64, 65, 1023, 1024, 1090, 2500] {
+                buf.fill(0xa5);
+                super::wipe(&mut buf[start..start + len]);
+                assert!(buf[..start].iter().all(|&b| b == 0xa5), "{start} {len}");
+                assert!(buf[start..start + len].iter().all(|&b| b == 0), "{start} {len}");
+                assert!(buf[start + len..].iter().all(|&b| b == 0xa5), "{start} {len}");
+            }
+        }
     }
 }

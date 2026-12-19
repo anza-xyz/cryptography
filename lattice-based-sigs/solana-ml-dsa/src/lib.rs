@@ -171,7 +171,7 @@ pub struct SigningKey<P: ParameterSet> {
 
 impl<P: ParameterSet> Drop for SigningKey<P> {
     fn drop(&mut self) {
-        self.bytes.as_mut().zeroize();
+        ct::wipe(self.bytes.as_mut());
         self.s1.as_mut().zeroize();
         self.s2.as_mut().zeroize();
         self.t0.as_mut().zeroize();
@@ -237,7 +237,7 @@ impl<P: ParameterSet> SigningKey<P> {
         let (mut s1, mut s2) = (P::VecL::zeroed(), P::VecK::zeroed());
         sample::expand_s::<P>(s1.as_mut(), rho_prime, 0);
         sample::expand_s::<P>(s2.as_mut(), rho_prime, P::L);
-        expanded.zeroize();
+        ct::wipe(&mut expanded);
         let secret = s1.as_ref().iter().chain(s2.as_ref());
         for (poly, out) in secret.zip(sk_bytes[Self::S1_AT..Self::T0_AT].chunks_exact_mut(Self::ETA_LEN)) {
             encode::pack_eta::<P>(out, poly);
@@ -384,7 +384,7 @@ impl<P: ParameterSet> SigningKey<P> {
         while !self.sign_attempt(&mut scratch, signature.as_mut(), &rho_second, kappa) {
             kappa = kappa.wrapping_add(P::L as u16);
         }
-        rho_second.zeroize();
+        ct::wipe(&mut rho_second);
         signature
     }
 
@@ -539,7 +539,7 @@ impl<P: ParameterSet> Drop for SignScratch<P> {
         self.c.zeroize();
         self.offsets.zeroize();
         self.t.zeroize();
-        self.commitment.zeroize();
+        ct::wipe(&mut self.commitment);
     }
 }
 
