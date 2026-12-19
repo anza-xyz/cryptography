@@ -199,8 +199,9 @@ impl Sponge {
         Self::new(RATE_SHAKE128, SUFFIX_SHAKE)
     }
 
-    /// SHA3-`bits` for bits in {224, 256, 384, 512}.
+    /// SHA3-`bits` for bits in {224, 256, 384, 512}. Panics for any other value.
     pub fn sha3(bits: usize) -> Self {
+        assert!(matches!(bits, 224 | 256 | 384 | 512), "no such SHA-3 variant");
         Self::new(200 - bits / 4, SUFFIX_SHA3)
     }
 
@@ -208,9 +209,10 @@ impl Sponge {
         Self { state: [0; 25], rate, pos: 0, suffix, squeezing: false }
     }
 
-    /// Absorbs `data`, which must be empty once the input has been padded.
+    /// Absorbs `data`. Panics if there is any once the input has been padded: the output would
+    /// be the hash of nothing meaningful.
     pub fn update(&mut self, mut data: &[u8]) {
-        debug_assert!(data.is_empty() || !self.squeezing, "update after padding");
+        assert!(data.is_empty() || !self.squeezing, "update after padding");
         while !data.is_empty() {
             self.permute_if_due();
             let take = data.len().min(self.rate - self.pos);
