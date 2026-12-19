@@ -3,6 +3,7 @@ members = [
     "curve25519/curve25519-cuda",
     "curve25519/solana-ed25519",
     "hash-functions/solana-keccak",
+    "lattice-based-sigs/solana-ml-dsa",
     "secp256r1",
     "syscall/bls12-381-syscall",
     "syscall/bn254-syscall",
