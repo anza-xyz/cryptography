@@ -564,7 +564,9 @@ mod micro {
         poly::reduce(&mut a);
         time("ntt", || ntt::forward(std::hint::black_box(&mut a)));
         poly::reduce(&mut a);
-        time("ntt portable", || ntt::portable::forward(std::hint::black_box(&mut a)));
+        time("ntt portable plantard", || ntt::portable::forward(std::hint::black_box(&mut a)));
+        poly::reduce(&mut a);
+        time("ntt portable montgomery", || ntt::portable::forward_montgomery(std::hint::black_box(&mut a)));
         poly::reduce(&mut a);
         #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
         time("ntt asm montgomery", || aarch64::tests::forward_montgomery(std::hint::black_box(&mut a)));

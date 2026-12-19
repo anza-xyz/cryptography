@@ -5,8 +5,8 @@
 
 use {
     crate::{
-        field::{centered, pow, Q},
-        ntt::ZETAS,
+        field::{centered, Q},
+        ntt::{INVERSE_SCALE, INVERSE_ZETAS, ZETAS},
         poly::{Poly, N},
         sample::reject_uniform_scalar,
     },
@@ -130,38 +130,31 @@ impl Table {
     }
 }
 
-/// The seven twiddles of three merged layers whose first (widest) layer uses `ZETAS[first]`,
-/// widest layer first, padded to two vectors.
-const fn merged(first: usize) -> [i32; 8] {
-    let z = &ZETAS;
+/// The seven twiddles of three merged layers whose first (widest) layer uses `z[first]`, widest
+/// layer first, padded to two vectors.
+const fn merged(z: &[i32; N], first: usize) -> [i32; 8] {
     [z[first], z[2 * first], z[2 * first + 1], z[4 * first], z[4 * first + 1], z[4 * first + 2], z[4 * first + 3], 0]
 }
 
-/// `ZETAS[first + step * i]` for the four lanes of a vector.
-const fn lanes(first: usize, step: usize) -> [i32; 4] {
-    [ZETAS[first], ZETAS[first + step], ZETAS[first + 2 * step], ZETAS[first + 3 * step]]
-}
-
-/// The modular inverse of every entry (zero, used as padding, stays zero): the inverse transform
-/// undoes a butterfly with twiddle `z` by one with twiddle `1 / z`.
-const fn inverted<const COUNT: usize>(mut z: [i32; COUNT]) -> [i32; COUNT] {
-    let mut i = 0;
-    while i < COUNT {
-        z[i] = centered(pow(z[i] as i64, Q as u32 - 2));
-        i += 1;
-    }
-    z
+/// `z[first + step * i]` for the four lanes of a vector.
+const fn lanes(z: &[i32; N], first: usize, step: usize) -> [i32; 4] {
+    [z[first], z[first + step], z[first + 2 * step], z[first + 3 * step]]
 }
 
 const fn forward_table(form: Form) -> [i32; TABLE_LEN] {
-    let mut table = Table::new(form).push(merged(1));
+    let z = &ZETAS;
+    let mut table = Table::new(form).push(merged(z, 1));
     let mut block = 0;
     while block < 8 {
-        table = table.push(merged(8 + block));
+        table = table.push(merged(z, 8 + block));
         let mut group = 0;
         while group < 2 {
             let vector = 8 * block + 4 * group;
-            table = table.push(lanes(64 + vector, 1)).push(lanes(128 + 2 * vector, 2)).push(lanes(129 + 2 * vector, 2));
+            table = table.push(lanes(z, 64 + vector, 1)).push(lanes(z, 128 + 2 * vector, 2)).push(lanes(
+                z,
+                129 + 2 * vector,
+                2,
+            ));
             group += 1;
         }
         block += 1;
@@ -169,31 +162,29 @@ const fn forward_table(form: Form) -> [i32; TABLE_LEN] {
     table.finish()
 }
 
-/// `2^32 / 256 mod Q`: the inverse transform's scaling, with the Montgomery factor that the dot
-/// product removes.
-const INVERSE_SCALE: i64 = pow(2, 32) * pow(256, Q as u32 - 2) % Q as i64;
-
 const fn inverse_table() -> [i32; TABLE_LEN] {
+    let z = &INVERSE_ZETAS;
     let mut table = Table::new(Form::Barrett);
     let mut block = 0;
     while block < 8 {
         let mut group = 0;
         while group < 2 {
             let vector = 8 * block + 4 * group;
-            table = table
-                .push(inverted(lanes(128 + 2 * vector, 2)))
-                .push(inverted(lanes(129 + 2 * vector, 2)))
-                .push(inverted(lanes(64 + vector, 1)));
+            table = table.push(lanes(z, 128 + 2 * vector, 2)).push(lanes(z, 129 + 2 * vector, 2)).push(lanes(
+                z,
+                64 + vector,
+                1,
+            ));
             group += 1;
         }
         // The merged layers run narrowest first here, so their twiddles are stored reversed.
-        let m = merged(8 + block);
-        table = table.push(inverted([m[6], m[5], m[4], m[3], m[2], m[1], m[0], 0]));
+        let m = merged(z, 8 + block);
+        table = table.push([m[6], m[5], m[4], m[3], m[2], m[1], m[0], 0]);
         block += 1;
     }
-    let z = inverted([ZETAS[4], ZETAS[5], ZETAS[6], ZETAS[7], ZETAS[2], ZETAS[3], ZETAS[1]]);
-    let last = centered(z[6] as i64 * INVERSE_SCALE);
-    table.push([z[0], z[1], z[2], z[3], z[4], z[5], centered(INVERSE_SCALE), last]).finish()
+    // The last layer's twiddle has the scaling folded in; the scaling itself multiplies the sums.
+    let last = centered(z[1] as i64 * INVERSE_SCALE as i64);
+    table.push([z[4], z[5], z[6], z[7], z[2], z[3], INVERSE_SCALE, last]).finish()
 }
 
 static FORWARD: [i32; TABLE_LEN] = forward_table(Form::Barrett);
@@ -249,7 +240,14 @@ pub fn reject_uniform(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -> usize
 #[cfg(test)]
 pub(crate) mod tests {
     extern crate std;
-    use {super::*, crate::ntt::portable, std::vec::Vec};
+    use {
+        super::*,
+        crate::ntt::{
+            portable,
+            tests::{canonical, max_abs, random_poly, transform_input},
+        },
+        std::vec::Vec,
+    };
 
     static FORWARD_MONTGOMERY: [i32; TABLE_LEN] = forward_table(Form::Montgomery);
 
@@ -259,35 +257,10 @@ pub(crate) mod tests {
         unsafe { solana_ml_dsa_aarch64_ntt_montgomery(a.0.as_mut_ptr(), FORWARD_MONTGOMERY.as_ptr()) }
     }
 
-    /// Deterministic pseudorandom coefficients with absolute value at most `bound`.
-    pub fn random_poly(seed: u64, bound: i32) -> Poly {
-        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-        let mut p = Poly::ZERO;
-        for x in &mut p.0 {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            *x = (state % (2 * bound as u64 + 1)) as i32 - bound;
-        }
-        p
-    }
-
-    fn canonical(p: &Poly) -> Vec<i32> {
-        p.0.iter().map(|&x| x.rem_euclid(Q)).collect()
-    }
-
-    fn max_abs(p: &Poly) -> i32 {
-        p.0.iter().map(|x| x.abs()).max().unwrap()
-    }
-
     #[test]
     fn forward_matches_portable() {
         for seed in 0..50 {
-            // Extreme inputs every few rounds to exercise the bounds.
-            let mut input = random_poly(seed, Q - 1);
-            if seed % 5 == 0 {
-                input.0.iter_mut().for_each(|x| *x = if *x < 0 { -(Q - 1) } else { Q - 1 });
-            }
+            let input = transform_input(seed);
             let (mut want, mut got, mut montgomery) = (input, input, input);
             portable::forward(&mut want);
             forward(&mut got);
@@ -301,10 +274,7 @@ pub(crate) mod tests {
     #[test]
     fn inverse_matches_portable() {
         for seed in 0..50 {
-            let mut input = random_poly(seed, Q - 1);
-            if seed % 5 == 0 {
-                input.0.iter_mut().for_each(|x| *x = if *x < 0 { -(Q - 1) } else { Q - 1 });
-            }
+            let input = transform_input(seed);
             let (mut want, mut got) = (input, input);
             portable::inverse_to_montgomery(&mut want);
             inverse_to_montgomery(&mut got);
