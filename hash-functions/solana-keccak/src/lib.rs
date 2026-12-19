@@ -31,6 +31,11 @@ pub type State = [u64; 25];
 /// Permutes one state.
 #[inline]
 pub fn permute(state: &mut State) {
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if let Some(kernels) = x86::kernels().filter(|k| k.four_beats_one) {
+        // SAFETY: the kernels are those of this CPU.
+        return unsafe { x86::permute(core::slice::from_mut(state), None, kernels) };
+    }
     portable::keccak_f1600(state);
 }
 
@@ -42,15 +47,9 @@ pub fn permute_batch(states: &mut [State]) {
         return unsafe { aarch64::permute_batch(states) };
     }
     #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
-    {
-        if x86::avx512_available() {
-            // SAFETY: AVX-512F is available.
-            return unsafe { x86::permute_batch_avx512(states) };
-        }
-        if x86::avx2_available() {
-            // SAFETY: AVX2 is available.
-            return unsafe { x86::permute_batch_avx2(states) };
-        }
+    if let Some(kernels) = x86::kernels() {
+        // SAFETY: the kernels are those of this CPU.
+        return unsafe { x86::permute(states, None, kernels) };
     }
     states.iter_mut().for_each(portable::keccak_f1600);
 }
@@ -62,6 +61,11 @@ fn permute_pair(a: &mut State, b: &mut State) {
         // SAFETY: the SHA-3 extension is available.
         return unsafe { aarch64::permute_pair(a, b) };
     }
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if let Some(kernels) = x86::kernels() {
+        // SAFETY: the kernels are those of this CPU.
+        return unsafe { x86::permute(core::slice::from_mut(a), Some(b), kernels) };
+    }
     permute(a);
     permute(b);
 }
@@ -72,6 +76,11 @@ fn permute_batch_and(states: &mut [State], rider: &mut State) {
     if aarch64::available() {
         // SAFETY: the SHA-3 extension is available.
         return unsafe { aarch64::permute_batch_and(states, rider) };
+    }
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if let Some(kernels) = x86::kernels() {
+        // SAFETY: the kernels are those of this CPU.
+        return unsafe { x86::permute(states, Some(rider), kernels) };
     }
     permute_batch(states);
     permute(rider);
