@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate src/x86_round.rs: unrolled Keccak-f rounds for AVX2 (4 lanes) and AVX-512 (8 lanes).
+"""Generate src/x86_round.rs: unrolled Keccak-f rounds for AVX2 (4 lanes), AVX-512 on 256-bit
+registers (AVX-512VL, 4 lanes) and AVX-512 (8 lanes).
 
 The rounds are emitted one output plane at a time: output plane y takes exactly one lane from
 each input row (rho-pi maps (x, y) to (y, 2x + 3y)), so those five inputs die as the plane's five
@@ -49,4 +50,14 @@ t3 = lambda a, b, c: f"_mm512_ternarylogic_epi64::<0x96>({a}, {b}, {c})"
 x55 = lambda a, b, c, d, e: t3(t3(a, b, c), d, e)
 ch5 = lambda b0, b1, b2: f"_mm512_ternarylogic_epi64::<0xD2>({b0}, {b1}, {b2})"
 emit("keccak_round_avx512", "One Keccak-f round on eight interleaved states (`$a: [__m512i; 25]`).", x5, r5, x55, ch5)
+# AVX-512VL: the AVX-512 instructions on 256-bit registers.
+t3v = lambda a, b, c: f"_mm256_ternarylogic_epi64::<0x96>({a}, {b}, {c})"
+emit(
+    "keccak_round_avx512vl",
+    "One Keccak-f round on four interleaved states with AVX-512VL (`$a: [__m256i; 25]`).",
+    x2,
+    lambda v, r: f"_mm256_rol_epi64::<{r}>({v})",
+    lambda a, b, c, d, e: t3v(t3v(a, b, c), d, e),
+    lambda b0, b1, b2: f"_mm256_ternarylogic_epi64::<0xD2>({b0}, {b1}, {b2})",
+)
 open("src/x86_round.rs", "w").write("\n".join(o))
