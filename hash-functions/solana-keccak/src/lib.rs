@@ -55,6 +55,17 @@ pub fn permute_batch(states: &mut [State]) {
     states.iter_mut().for_each(portable::keccak_f1600);
 }
 
+/// Permutes two states that need not lie next to each other.
+fn permute_pair(a: &mut State, b: &mut State) {
+    #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
+    if aarch64::available() {
+        // SAFETY: the SHA-3 extension is available.
+        return unsafe { aarch64::permute_pair(a, b) };
+    }
+    permute(a);
+    permute(b);
+}
+
 /// Permutes every state in `states` and `rider`, which need not lie next to them.
 fn permute_batch_and(states: &mut [State], rider: &mut State) {
     #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
@@ -185,6 +196,18 @@ impl Sponge {
         if self.pos == self.rate {
             permute(&mut self.state);
             self.pos = 0;
+        }
+    }
+
+    /// Performs the permutations that are due in `self` and in `other`, together if both are:
+    /// two unrelated hashes then share one call of the batched permutation.
+    pub fn permute_with(&mut self, other: &mut Sponge) {
+        if self.pos == self.rate && other.pos == other.rate {
+            permute_pair(&mut self.state, &mut other.state);
+            (self.pos, other.pos) = (0, 0);
+        } else {
+            self.permute_if_due();
+            other.permute_if_due();
         }
     }
 
@@ -397,6 +420,34 @@ mod tests {
                 let mut got = [0u8; 300];
                 got.chunks_mut(77).for_each(|c| rider.squeeze(c));
                 assert_eq!(got, want, "len {len}, {hosts} hosts, {rounds} rounds");
+            }
+        }
+    }
+
+    /// Two sponges permuted together give the same output as each alone, whichever are due.
+    #[test]
+    fn pair_matches_single() {
+        for (len_a, len_b) in [(0, 0), (64, 32), (136, 5), (5, 136), (300, 272)] {
+            let input: Vec<u8> = (0..300).map(|i| (i * 13 + 1) as u8).collect();
+            let mut want = [[0u8; 200]; 2];
+            let (mut a, mut b) = (Sponge::shake256(), Sponge::shake128());
+            a.update(&input[..len_a]);
+            b.update(&input[..len_b]);
+            a.clone().squeeze(&mut want[0]);
+            b.clone().squeeze(&mut want[1]);
+            for (pad_a, pad_b) in [(true, true), (true, false), (false, true), (false, false)] {
+                let (mut a, mut b) = (a.clone(), b.clone());
+                if pad_a {
+                    a.pad();
+                }
+                if pad_b {
+                    b.pad();
+                }
+                a.permute_with(&mut b);
+                let mut got = [[0u8; 200]; 2];
+                a.squeeze(&mut got[0]);
+                b.squeeze(&mut got[1]);
+                assert_eq!(got, want, "lengths {len_a} and {len_b}");
             }
         }
     }

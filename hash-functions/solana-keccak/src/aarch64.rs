@@ -38,6 +38,11 @@ unsafe fn store(a: &Pair, s0: &mut State, s1: &mut State) {
     s1[24] = vgetq_lane_u64::<1>(a[24]);
 }
 
+/// Safety: caller must have checked [`available`].
+pub unsafe fn permute_pair(s0: &mut State, s1: &mut State) {
+    permute2(s0, s1);
+}
+
 /// Permutes two states at once.
 #[target_feature(enable = "sha3,neon")]
 unsafe fn permute2(s0: &mut State, s1: &mut State) {
