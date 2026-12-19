@@ -107,12 +107,18 @@ fn hash(parts: &[&[u8]], out: &mut [u8]) {
 
 /// The message representative `mu = H(tr || M')`, where `M'` is the concatenation of `message`.
 fn message_representative(tr: &[u8], message: &[&[u8]]) -> [u8; HASH_LEN] {
+    let mut mu = [0; HASH_LEN];
+    message_sponge(tr, message).squeeze(&mut mu);
+    mu
+}
+
+/// The sponge that outputs the message representative, with its last permutation due.
+fn message_sponge(tr: &[u8], message: &[&[u8]]) -> Sponge {
     let mut xof = Sponge::shake256();
     xof.update(tr);
     message.iter().for_each(|p| xof.update(p));
-    let mut mu = [0; HASH_LEN];
-    xof.squeeze(&mut mu);
-    mu
+    xof.pad();
+    xof
 }
 
 /// The domain separation prefix of the pure variant: `M' = 0 || len(ctx) || ctx || M`.
@@ -592,13 +598,20 @@ impl<P: ParameterSet> VerifyingKey<P> {
         if !encode::unpack_hint::<P>(hint.as_mut(), hint_bytes) {
             return Err(Error::InvalidSignature);
         }
+        // The challenge and the message representative are unrelated hashes: one Keccak call
+        // serves both.
+        let mut challenge = sample::challenge_sponge(c_tilde);
+        let mut representative = message_sponge(&self.tr, message);
+        representative.permute_with(&mut challenge);
         let mut c = Poly::ZERO;
-        sample::sample_in_ball::<P>(&mut c, c_tilde);
+        sample::sample_in_ball_from::<P>(&mut c, challenge);
         ntt::forward(&mut c);
+        let mut mu = [0; HASH_LEN];
+        representative.squeeze(&mut mu);
 
         // w1' = UseHint(h, A z - c t1 2^D), hashed as it is produced.
         let mut xof = Sponge::shake256();
-        xof.update(&message_representative(&self.tr, message));
+        xof.update(&mu);
         let mut packed = [0u8; packed_len(6)];
         let packed = &mut packed[..packed_len(encode::w1_bits::<P>())];
         let mut w = Poly::ZERO;

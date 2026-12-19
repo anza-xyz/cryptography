@@ -169,8 +169,20 @@ pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], bytes: &mut MaskBytes, rho_s
 /// `SampleInBall` (Algorithm 29): a polynomial with `TAU` coefficients in `{-1, 1}` and the rest
 /// zero. Not constant time: the challenge is public.
 pub fn sample_in_ball<P: ParameterSet>(c: &mut Poly, c_tilde: &[u8]) {
+    sample_in_ball_from::<P>(c, challenge_sponge(c_tilde));
+}
+
+/// The sponge [`sample_in_ball_from`] reads, with its first permutation due.
+pub fn challenge_sponge(c_tilde: &[u8]) -> Sponge {
     let mut xof = Sponge::shake256();
     xof.update(c_tilde);
+    xof.pad();
+    xof
+}
+
+/// [`sample_in_ball`] from the sponge of the challenge, for a caller that has that sponge's first
+/// permutation done together with another one.
+pub fn sample_in_ball_from<P: ParameterSet>(c: &mut Poly, mut xof: Sponge) {
     let mut buf = [0u8; RATE_SHAKE256];
     xof.squeeze(&mut buf);
     let mut signs = u64::from_le_bytes(buf[..8].try_into().unwrap());
