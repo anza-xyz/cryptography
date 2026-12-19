@@ -1,9 +1,10 @@
 //! Keccak-f[1600], SHAKE and SHA-3.
 //!
 //! The permutation comes in two forms: [`permute`] for one state and [`permute_batch`] for many
-//! independent states, which uses the widest SIMD backend the CPU offers (three states per call with
-//! the AArch64 SHA-3 extension, four with AVX2, eight with AVX-512). [`Sponge`] is a streaming
-//! sponge over one state and [`SpongeBatch`] runs `N` sponges with equally long inputs in lockstep.
+//! independent states, which uses the widest SIMD backend the CPU offers (three states per call
+//! with the AArch64 SHA-3 extension, four with AVX2, eight with AVX-512; see [`batch_width`]).
+//! [`Sponge`] is a streaming sponge over one state and [`SpongeBatch`] runs `N` sponges with
+//! equally long inputs in lockstep.
 //!
 //! All code is constant time: no branch or memory index depends on absorbed or squeezed data.
 
@@ -52,6 +53,24 @@ pub fn permute_batch(states: &mut [State]) {
         return unsafe { x86::permute(states, None, kernels) };
     }
     states.iter_mut().for_each(portable::keccak_f1600);
+}
+
+/// How many states [`permute_batch`] permutes for about the cost of one on this CPU: 3 on
+/// AArch64 with the SHA-3 extension, 4 on x86-64 with AVX2 or AVX-512, and 1 otherwise. A caller
+/// can size its batches by it, and leave room for the rider of
+/// [`SpongeBatch::squeeze_block_with`].
+pub fn batch_width() -> usize {
+    #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
+    if aarch64::available() {
+        return 3;
+    }
+    // Four even with AVX-512: the eight-state kernel costs about as much as two calls of the
+    // four-state one (on Zen 4 exactly that), so it is no cheaper per state.
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if x86::kernels().is_some() {
+        return 4;
+    }
+    1
 }
 
 /// Permutes two states that need not lie next to each other.
@@ -326,8 +345,9 @@ impl<const N: usize> SpongeBatch<N> {
     /// sponge, without copying it out of the state.
     ///
     /// If the permutation of `rider` is due, it is done here as well, alongside the others: on
-    /// AArch64 that costs a quarter of doing it alone. This is how to speed up a hash that cannot
-    /// be batched itself, by feeding it one block before each call.
+    /// AArch64 that costs a quarter of doing it alone, and on x86-64 nothing if there are fewer
+    /// sponges than [`batch_width`] in use. This is how to speed up a hash that cannot be batched
+    /// itself, by feeding it one block before each call.
     pub fn squeeze_block_with(&mut self, rider: Option<&mut Sponge>, mut f: impl FnMut(usize, &[u8])) {
         let states = &mut self.states[..self.len];
         match rider {
