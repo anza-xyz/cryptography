@@ -1,7 +1,7 @@
 //! Keccak-f[1600], SHAKE and SHA-3.
 //!
 //! The permutation comes in two forms: [`permute`] for one state and [`permute_batch`] for many
-//! independent states, which uses the widest SIMD backend the CPU offers (two states per call with
+//! independent states, which uses the widest SIMD backend the CPU offers (three states per call with
 //! the AArch64 SHA-3 extension, four with AVX2, eight with AVX-512). [`Sponge`] is a streaming
 //! sponge over one state and [`SpongeBatch`] runs `N` sponges with equally long inputs in lockstep.
 //!
