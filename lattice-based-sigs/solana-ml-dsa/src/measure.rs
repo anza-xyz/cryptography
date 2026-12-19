@@ -82,6 +82,11 @@ fn micro() {
     time("pack_w1", || encode::pack_w1::<P>(&mut buf[..192], black_box(&low)));
     time("unpack_t1", || encode::unpack_t1(&mut low, black_box(&buf[..320])));
     time("sample_in_ball", || sample::sample_in_ball::<P>(&mut low, &[3; 32]));
+    let mut offsets = [0; 64];
+    time("challenge offsets", || crate::sparse::offsets(&mut offsets, black_box(&low)));
+    let mut table = crate::sparse::Table::default();
+    time("secret table", || table.set::<P>(black_box(&low)));
+    time("challenge product", || crate::sparse::mul::<P>(&mut out, black_box(&table), black_box(&offsets[..P::TAU])));
     let mut states = [[7u64; 25]; 2];
     time("keccak, 1 state", || solana_keccak::permute(black_box(&mut states[0])));
     time("keccak, 2 states", || solana_keccak::permute_batch(black_box(&mut states)));
@@ -158,7 +163,7 @@ fn dudect_building_blocks() {
     use crate::field::Q;
     const SAMPLES: usize = 60_000;
     /// |t| above this is evidence of a timing difference. dudect itself uses 4.5 for a single
-    /// test; the margin covers the eleven tests run here and an ordinary desktop's noise.
+    /// test; the margin covers the twelve tests run here and an ordinary desktop's noise.
     const THRESHOLD: f64 = 10.0;
 
     // The building blocks run in data-independent timing mode, as they do inside the library.
@@ -181,6 +186,20 @@ fn dudect_building_blocks() {
             let mut out = Poly::ZERO;
             for pair in batch.chunks_exact(2) {
                 ntt::dot(black_box(&mut out), &pair[..1], &pair[1..]);
+            }
+        }),
+    );
+    check(
+        "challenge product, zero vs random",
+        dudect(SAMPLES, polys(Poly::ZERO, P::ETA), |batch| {
+            let mut c = Poly::ZERO;
+            sample::sample_in_ball::<P>(&mut c, &[5; 32]);
+            let mut offsets = [0; 64];
+            crate::sparse::offsets(&mut offsets, &c);
+            let (mut table, mut out) = (crate::sparse::Table::default(), Poly::ZERO);
+            for secret in batch.iter() {
+                table.set::<P>(secret);
+                crate::sparse::mul::<P>(black_box(&mut out), &table, &offsets[..P::TAU]);
             }
         }),
     );

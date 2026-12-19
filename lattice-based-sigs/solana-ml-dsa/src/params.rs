@@ -3,6 +3,7 @@
 use crate::{
     field::Q,
     poly::{Poly, PolyArray},
+    sparse::{Table, TableArray},
 };
 
 /// A fixed-length byte string: an encoded key or signature.
@@ -54,6 +55,10 @@ pub trait ParameterSet: sealed::Sealed + 'static {
     type VecL: PolyArray;
     #[doc(hidden)]
     type Matrix: PolyArray;
+    #[doc(hidden)]
+    type SecretK: TableArray;
+    #[doc(hidden)]
+    type SecretL: TableArray;
 
     /// An encoded verifying (public) key.
     type VerifyingKeyBytes: ByteArray;
@@ -84,6 +89,8 @@ macro_rules! parameter_set {
             type VecK = [Poly; $k];
             type VecL = [Poly; $l];
             type Matrix = [Poly; $k * $l];
+            type SecretK = [Table; $k];
+            type SecretL = [Table; $l];
             type VerifyingKeyBytes = [u8; 32 + $k * 320];
             type SigningKeyBytes = [u8; 32 + 32 + 64 + ($k + $l) * 32 * (if $eta == 2 { 3 } else { 4 }) + $k * 32 * 13];
             type Signature = [u8; $c + $l * 32 * ($g1 + 1) + $omega + $k];

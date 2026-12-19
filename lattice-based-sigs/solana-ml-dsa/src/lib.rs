@@ -52,6 +52,7 @@ mod ntt;
 mod params;
 mod poly;
 mod sample;
+mod sparse;
 
 #[cfg(feature = "ct-testing")]
 #[doc(hidden)]
@@ -62,6 +63,7 @@ use {
     field::D,
     poly::{Poly, PolyArray},
     solana_keccak::Sponge,
+    sparse::TableArray,
     zeroize::Zeroize,
 };
 
@@ -160,9 +162,10 @@ pub struct SigningKey<P: ParameterSet> {
     bytes: P::SigningKeyBytes,
     /// The public matrix `A`.
     matrix: P::Matrix,
-    /// The secret vectors and the low part of `t`, in the transform domain.
-    s1: P::VecL,
-    s2: P::VecK,
+    /// The secret vectors, prepared for multiplication by the challenge.
+    s1: P::SecretL,
+    s2: P::SecretK,
+    /// The low part of `t`, in the transform domain.
     t0: P::VecK,
 }
 
@@ -186,8 +189,8 @@ impl<P: ParameterSet> SigningKey<P> {
         Self {
             bytes: P::SigningKeyBytes::zeroed(),
             matrix: P::Matrix::zeroed(),
-            s1: P::VecL::zeroed(),
-            s2: P::VecK::zeroed(),
+            s1: P::SecretL::zeroed(),
+            s2: P::SecretK::zeroed(),
             t0: P::VecK::zeroed(),
         }
     }
@@ -216,8 +219,8 @@ impl<P: ParameterSet> SigningKey<P> {
         (key.bytes, vk_bytes)
     }
 
-    /// Fills in the key of `seed`. With `usable` false only the encoding is complete: `s2` and
-    /// `t0` are left outside the transform domain, and the key must not sign.
+    /// Fills in the key of `seed`. With `usable` false only the encoding is complete: `s1` and
+    /// `s2` are left empty and `t0` outside the transform domain, and the key must not sign.
     #[inline(never)]
     fn fill_from_seed(&mut self, vk_bytes: &mut P::VerifyingKeyBytes, seed: &[u8; SEED_LEN], usable: bool) {
         let _dit = dit::Guard::new();
@@ -232,22 +235,30 @@ impl<P: ParameterSet> SigningKey<P> {
 
         sample::expand_a::<P>(sk.matrix.as_mut(), &rho, None);
         let rho_prime: &[u8; 64] = expanded[32..96].try_into().unwrap();
-        sample::expand_s::<P>(sk.s1.as_mut(), rho_prime, 0);
-        sample::expand_s::<P>(sk.s2.as_mut(), rho_prime, P::L);
+        let (mut s1, mut s2) = (P::VecL::zeroed(), P::VecK::zeroed());
+        sample::expand_s::<P>(s1.as_mut(), rho_prime, 0);
+        sample::expand_s::<P>(s2.as_mut(), rho_prime, P::L);
         expanded.zeroize();
-        let secret = sk.s1.as_ref().iter().chain(sk.s2.as_ref());
+        let secret = s1.as_ref().iter().chain(s2.as_ref());
         for (poly, out) in secret.zip(sk_bytes[Self::S1_AT..Self::T0_AT].chunks_exact_mut(Self::ETA_LEN)) {
             encode::pack_eta::<P>(out, poly);
         }
-        for_each(sk.s1.as_mut(), ntt::forward);
+        if usable {
+            let tables = sk.s1.as_mut().iter_mut().chain(sk.s2.as_mut());
+            for (table, poly) in tables.zip(s1.as_ref().iter().chain(s2.as_ref())) {
+                table.set::<P>(poly);
+            }
+        }
+        for_each(s1.as_mut(), ntt::forward);
 
-        Self::encode_public(vk_bytes, sk.t0.as_mut(), &rho, sk.matrix.as_ref(), sk.s1.as_ref(), sk.s2.as_ref());
+        Self::encode_public(vk_bytes, sk.t0.as_mut(), &rho, sk.matrix.as_ref(), s1.as_ref(), s2.as_ref());
+        s1.as_mut().zeroize();
+        s2.as_mut().zeroize();
         sk_bytes[64..Self::S1_AT].copy_from_slice(&public_key_hash(vk_bytes.as_ref()));
         for (poly, out) in sk.t0.as_ref().iter().zip(sk_bytes[Self::T0_AT..].chunks_exact_mut(packed_len(D))) {
             encode::pack_t0(out, poly);
         }
         if usable {
-            for_each(sk.s2.as_mut(), ntt::forward);
             for_each(sk.t0.as_mut(), ntt::forward);
         }
     }
@@ -297,12 +308,13 @@ impl<P: ParameterSet> SigningKey<P> {
         key.bytes = *bytes;
         let bytes = bytes.as_ref();
         let mut valid = true;
-        for (poly, input) in key.s1.as_mut().iter_mut().zip(bytes[Self::S1_AT..].chunks_exact(Self::ETA_LEN)) {
-            valid &= encode::unpack_eta::<P>(poly, input);
+        let mut poly = Poly::ZERO;
+        let tables = key.s1.as_mut().iter_mut().chain(key.s2.as_mut());
+        for (table, input) in tables.zip(bytes[Self::S1_AT..Self::T0_AT].chunks_exact(Self::ETA_LEN)) {
+            valid &= encode::unpack_eta::<P>(&mut poly, input);
+            table.set::<P>(&poly);
         }
-        for (poly, input) in key.s2.as_mut().iter_mut().zip(bytes[Self::S2_AT..].chunks_exact(Self::ETA_LEN)) {
-            valid &= encode::unpack_eta::<P>(poly, input);
-        }
+        poly.zeroize();
         // Whether the key is well formed is not secret.
         ct::declassify(&valid);
         if !valid {
@@ -312,8 +324,6 @@ impl<P: ParameterSet> SigningKey<P> {
             encode::unpack_t0(poly, input);
         }
         sample::expand_a::<P>(key.matrix.as_mut(), bytes[..32].try_into().unwrap(), None);
-        for_each(key.s1.as_mut(), ntt::forward);
-        for_each(key.s2.as_mut(), ntt::forward);
         for_each(key.t0.as_mut(), ntt::forward);
         Ok(())
     }
@@ -372,7 +382,7 @@ impl<P: ParameterSet> SigningKey<P> {
         rho_second: &[u8; 64],
         kappa: u16,
     ) -> bool {
-        let SignScratch { y, z, w0, w1, c, t, mask_bytes } = scratch;
+        let SignScratch { y, z, w0, w1, c, offsets, t, mask_bytes } = scratch;
         let (y, z, w0, w1) = (y.as_mut(), z.as_mut(), w0.as_mut(), w1.as_mut());
 
         // w = A y, split into high bits w1 and low bits w0.
@@ -396,17 +406,16 @@ impl<P: ParameterSet> SigningKey<P> {
         // useful: it is a hash of values that are discarded.
         ct::declassify(c_tilde);
         sample::sample_in_ball::<P>(c, c_tilde);
-        ntt::forward(c);
+        sparse::offsets(offsets, c);
+        let offsets = &offsets[..P::TAU];
 
         // r0 = low bits of w - c s2, rejected as soon as one polynomial is out of range. Which
         // polynomial that is may be revealed: every coefficient of a rejected one is out of range
         // with the same probability whatever the key. This test comes first because it fails
         // more often than the next one, at the same cost.
         for (low, s2) in w0.iter_mut().zip(self.s2.as_ref()) {
-            ntt::dot(t, core::slice::from_ref(c), core::slice::from_ref(s2));
-            ntt::inverse_to_montgomery(t);
+            sparse::mul::<P>(t, s2, offsets);
             poly::sub_assign(low, t);
-            poly::reduce(low);
             if rejected(poly::exceeds(low, P::GAMMA2 - P::BETA)) {
                 return false;
             }
@@ -414,16 +423,16 @@ impl<P: ParameterSet> SigningKey<P> {
 
         // z = y + c s1, with the same early rejection.
         for ((z, y), s1) in z.iter_mut().zip(y.iter()).zip(self.s1.as_ref()) {
-            ntt::dot(z, core::slice::from_ref(c), core::slice::from_ref(s1));
-            ntt::inverse_to_montgomery(z);
+            sparse::mul::<P>(z, s1, offsets);
             poly::add_assign(z, y);
-            poly::reduce(z);
             if rejected(poly::exceeds(z, P::GAMMA1 - P::BETA)) {
                 return false;
             }
         }
 
-        // The hint lets the verifier recover w1 without t0.
+        // The hint lets the verifier recover w1 without t0. Only this product is worth a
+        // transform of the challenge: t0 is not small.
+        ntt::forward(c);
         let mut ones = 0;
         for ((low, high), t0) in w0.iter_mut().zip(w1.iter()).zip(self.t0.as_ref()) {
             ntt::dot(t, core::slice::from_ref(c), core::slice::from_ref(t0));
@@ -454,13 +463,16 @@ impl<P: ParameterSet> SigningKey<P> {
     pub fn verifying_key(&self) -> VerifyingKey<P> {
         let _dit = dit::Guard::new();
         let bytes = self.bytes.as_ref();
-        let (mut s2, mut t0) = (P::VecK::zeroed(), P::VecK::zeroed());
-        for (poly, input) in s2.as_mut().iter_mut().zip(bytes[Self::S2_AT..].chunks_exact(Self::ETA_LEN)) {
+        let (mut s1, mut s2, mut t0) = (P::VecL::zeroed(), P::VecK::zeroed(), P::VecK::zeroed());
+        let secret = s1.as_mut().iter_mut().chain(s2.as_mut());
+        for (poly, input) in secret.zip(bytes[Self::S1_AT..Self::T0_AT].chunks_exact(Self::ETA_LEN)) {
             encode::unpack_eta::<P>(poly, input);
         }
+        for_each(s1.as_mut(), ntt::forward);
         let mut vk_bytes = P::VerifyingKeyBytes::zeroed();
         let rho = bytes[..32].try_into().unwrap();
-        Self::encode_public(&mut vk_bytes, t0.as_mut(), rho, self.matrix.as_ref(), self.s1.as_ref(), s2.as_ref());
+        Self::encode_public(&mut vk_bytes, t0.as_mut(), rho, self.matrix.as_ref(), s1.as_ref(), s2.as_ref());
+        s1.as_mut().zeroize();
         s2.as_mut().zeroize();
         t0.as_mut().zeroize();
         let mut vk = VerifyingKey::zeroed();
@@ -476,6 +488,8 @@ struct SignScratch<P: ParameterSet> {
     w0: P::VecK,
     w1: P::VecK,
     c: Poly,
+    /// Where the challenge is nonzero.
+    offsets: sparse::Offsets,
     /// One product with the challenge.
     t: Poly,
     mask_bytes: sample::MaskBytes,
@@ -489,6 +503,7 @@ impl<P: ParameterSet> SignScratch<P> {
             w0: P::VecK::zeroed(),
             w1: P::VecK::zeroed(),
             c: Poly::ZERO,
+            offsets: [0; 64],
             t: Poly::ZERO,
             mask_bytes: sample::MaskBytes::new(),
         }
@@ -502,6 +517,7 @@ impl<P: ParameterSet> Drop for SignScratch<P> {
         self.w0.as_mut().zeroize();
         self.w1.as_mut().zeroize();
         self.c.zeroize();
+        self.offsets.zeroize();
         self.t.zeroize();
     }
 }
