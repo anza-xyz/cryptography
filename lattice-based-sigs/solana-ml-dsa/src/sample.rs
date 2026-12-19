@@ -59,9 +59,7 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], hashed: Op
             // The hash absorbs one block per call, and is padded once the message has run out.
             if let (Some(hash), Some(message)) = (&mut hash, &mut message) {
                 let (block, rest) = message.split_at(message.len().min(RATE_SHAKE256));
-                if !block.is_empty() {
-                    hash.update(block);
-                }
+                hash.update(block);
                 if block.len() < RATE_SHAKE256 {
                     hash.pad();
                 }
@@ -74,9 +72,7 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], hashed: Op
     }
     if let (Some(mut hash), Some(message), Some(digest)) = (hash, message, digest) {
         // Whatever the matrix left over; nothing for the public keys of the standard.
-        if !message.is_empty() {
-            hash.update(message);
-        }
+        hash.update(message);
         hash.squeeze(digest);
     }
 }
