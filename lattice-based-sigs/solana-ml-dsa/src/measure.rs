@@ -68,6 +68,12 @@ fn micro() {
         poly::freeze_all(&mut b);
         poly::decompose(&mut b, &mut low, P::GAMMA2)
     });
+    let hint = Poly(core::array::from_fn(|i| (i % 7 == 0) as i32));
+    time("freeze + use_hint", || {
+        let mut b = a;
+        poly::freeze_all(&mut b);
+        poly::use_hint(black_box(&mut b), &hint, P::GAMMA2)
+    });
     time("exceeds", || {
         black_box(poly::exceeds(black_box(&a), 1000));
     });

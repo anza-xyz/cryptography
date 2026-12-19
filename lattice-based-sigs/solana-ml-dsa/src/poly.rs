@@ -130,21 +130,24 @@ pub fn make_hint(low: &mut Poly, high: &Poly, gamma2: i32) -> usize {
 /// high part. Not constant time: verification only.
 #[inline]
 pub fn use_hint(a: &mut Poly, hint: &Poly, gamma2: i32) {
+    // Without branches, so that the loop is vectorized.
     for (x, &h) in a.0.iter_mut().zip(&hint.0) {
         let (high, low) = decompose_coeff(*x, gamma2);
-        let step = if low > 0 { 1 } else { -1 };
-        *x = if h == 0 {
-            high
-        } else if gamma2 == (Q - 1) / 32 {
-            (high + step) & 15
+        // One up if the low part is positive, one down otherwise, where the hint is set.
+        let moved = high + h * (1 - 2 * ((low - 1) >> 31 & 1));
+        *x = if gamma2 == (Q - 1) / 32 {
+            moved & 15
         } else {
-            (high + step).rem_euclid(44)
+            // Modulo 44: -1 becomes 43 and 44 becomes 0.
+            let moved = moved + (moved >> 31 & 44);
+            moved - ((43 - moved) >> 31 & 44)
         };
     }
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     /// `Decompose` as written in FIPS 204, with `mod+-`.
@@ -165,6 +168,34 @@ mod tests {
         for gamma2 in [(Q - 1) / 32, (Q - 1) / 88] {
             for r in (0..Q).step_by(7).chain(Q - 600_000..Q).chain(0..600_000) {
                 assert_eq!(decompose_coeff(r, gamma2), decompose_spec(r, gamma2), "{r} {gamma2}");
+            }
+        }
+    }
+
+    /// `UseHint` as written in FIPS 204 (Algorithm 40).
+    #[test]
+    fn use_hint_matches_spec() {
+        for gamma2 in [(Q - 1) / 88, (Q - 1) / 32] {
+            let m = (Q - 1) / (2 * gamma2);
+            // A stride coprime to everything in sight, and both ends of the range.
+            let values = (0..Q).step_by(977).chain([Q - 1, Q - 2, gamma2, gamma2 + 1, Q - gamma2]);
+            for chunk in values.collect::<std::vec::Vec<_>>().chunks(N) {
+                for hint_bit in [0, 1] {
+                    let mut a = Poly::ZERO;
+                    a.0[..chunk.len()].copy_from_slice(chunk);
+                    let hint = Poly([hint_bit; N]);
+                    let input = a;
+                    use_hint(&mut a, &hint, gamma2);
+                    for (&r, &got) in input.0.iter().zip(&a.0) {
+                        let (r1, r0) = decompose_spec(r, gamma2);
+                        let want = match (hint_bit, r0 > 0) {
+                            (0, _) => r1,
+                            (_, true) => (r1 + 1) % m,
+                            (_, false) => (r1 - 1).rem_euclid(m),
+                        };
+                        assert_eq!(got, want, "r = {r}, hint {hint_bit}, gamma2 {gamma2}");
+                    }
+                }
             }
         }
     }
