@@ -394,6 +394,9 @@ impl<P: ParameterSet> SigningKey<P> {
 
     /// `ML-DSA.Sign` (Algorithm 2), deterministic variant.
     ///
+    /// Prefer [`sign`](Self::sign) where random bytes are to be had: a fault injected while the
+    /// same message is signed twice deterministically can reveal the key.
+    ///
     /// Fails only if `context` is longer than [`MAX_CONTEXT_LEN`] bytes.
     pub fn sign_deterministic(&self, message: &[u8], context: &[u8]) -> Result<P::Signature, Error> {
         self.sign(message, context, &[0; RND_LEN])
