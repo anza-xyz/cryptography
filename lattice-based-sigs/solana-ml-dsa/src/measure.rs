@@ -40,7 +40,8 @@ fn micro() {
     time("expand_a 44 (16 polys)", || sample::expand_a::<P>(matrix.as_mut(), &[1; 32], None));
     let matrix = matrix.as_ref();
     let mut y = <P as ParameterSet>::VecL::zeroed();
-    time("expand_mask 44 (4 polys)", || sample::expand_mask::<P>(y.as_mut(), &[1; 64], 0));
+    let mut mask_bytes = sample::MaskBytes::new();
+    time("expand_mask 44 (4 polys)", || sample::expand_mask::<P>(y.as_mut(), &mut mask_bytes, &[1; 64], 0));
     time("expand_s 44 (4 polys)", || sample::expand_s::<P>(y.as_mut(), &[1; 64], 0));
 
     // Each transform is fed reduced input so that its bounds hold on every repetition.
@@ -239,7 +240,8 @@ fn dudect_building_blocks() {
             |random, rng| if random { rng.bytes::<64>() } else { [0; 64] },
             |seed| {
                 let mut y = <P as ParameterSet>::VecL::zeroed();
-                sample::expand_mask::<P>(black_box(y.as_mut()), seed, 0);
+                let mut mask_bytes = sample::MaskBytes::new();
+                sample::expand_mask::<P>(black_box(y.as_mut()), &mut mask_bytes, seed, 0);
             },
         ),
     );

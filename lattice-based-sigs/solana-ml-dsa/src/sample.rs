@@ -128,13 +128,28 @@ pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: us
     seeds.as_flattened_mut().zeroize();
 }
 
+/// The sponge output [`expand_mask`] unpacks: enough blocks for 20 bits per coefficient of every
+/// polynomial of a batch. The caller keeps it across calls, so that it is cleared and wiped once
+/// per signature instead of once per attempt.
+pub struct MaskBytes([[u8; 5 * RATE_SHAKE256]; BATCH]);
+
+impl MaskBytes {
+    pub fn new() -> Self {
+        Self([[0; 5 * RATE_SHAKE256]; BATCH])
+    }
+}
+
+impl Drop for MaskBytes {
+    fn drop(&mut self) {
+        self.0.as_flattened_mut().zeroize();
+    }
+}
+
 /// `ExpandMask` (Algorithm 34): `y[r]` is derived from `rho_second` and the counter `kappa + r`.
-pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], rho_second: &[u8; 64], kappa: u16) {
-    // Enough blocks for 20 bits per coefficient.
-    const LEN: usize = 5 * RATE_SHAKE256;
+pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], bytes: &mut MaskBytes, rho_second: &[u8; 64], kappa: u16) {
     let packed = packed_len(z_bits::<P>());
     let mut seeds = [[0u8; 66]; BATCH];
-    let mut bufs = [[0u8; LEN]; BATCH];
+    let bufs = &mut bytes.0;
     for (chunk_index, chunk) in y.chunks_mut(BATCH).enumerate() {
         let n = chunk.len();
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
@@ -144,12 +159,11 @@ pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], rho_second: &[u8; 64], kappa
         }
         let mut xof = SpongeBatch::<BATCH>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
         xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..])[..n]);
-        for (poly, buf) in chunk.iter_mut().zip(&bufs) {
+        for (poly, buf) in chunk.iter_mut().zip(bufs.iter()) {
             unpack_z::<P>(poly, &buf[..packed]);
         }
     }
     seeds.as_flattened_mut().zeroize();
-    bufs.as_flattened_mut().zeroize();
 }
 
 /// `SampleInBall` (Algorithm 29): a polynomial with `TAU` coefficients in `{-1, 1}` and the rest

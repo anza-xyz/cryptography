@@ -366,11 +366,11 @@ impl<P: ParameterSet> SigningKey<P> {
         rho_second: &[u8; 64],
         kappa: u16,
     ) -> bool {
-        let SignScratch { y, z, w0, w1, c, t } = scratch;
+        let SignScratch { y, z, w0, w1, c, t, mask_bytes } = scratch;
         let (y, z, w0, w1) = (y.as_mut(), z.as_mut(), w0.as_mut(), w1.as_mut());
 
         // w = A y, split into high bits w1 and low bits w0.
-        sample::expand_mask::<P>(y, rho_second, kappa);
+        sample::expand_mask::<P>(y, mask_bytes, rho_second, kappa);
         z.copy_from_slice(y);
         for_each(z, ntt::forward);
         matrix_mul::<P>(w1, self.matrix.as_ref(), z);
@@ -473,6 +473,7 @@ struct SignScratch<P: ParameterSet> {
     c: Poly,
     /// One product with the challenge.
     t: Poly,
+    mask_bytes: sample::MaskBytes,
 }
 
 impl<P: ParameterSet> SignScratch<P> {
@@ -484,6 +485,7 @@ impl<P: ParameterSet> SignScratch<P> {
             w1: P::VecK::zeroed(),
             c: Poly::ZERO,
             t: Poly::ZERO,
+            mask_bytes: sample::MaskBytes::new(),
         }
     }
 }
