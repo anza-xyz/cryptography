@@ -26,8 +26,8 @@
 //!
 //! Signing and key generation execute no branch, memory access or variable-time instruction that
 //! depends on secret data, with the exceptions the standard itself makes: the number of signing
-//! attempts, which rejection test failed, the rejected challenges, and the number of rejected
-//! samples while expanding the secret vectors. Verification handles public data only.
+//! attempts, which rejection test failed and on which polynomial, the rejected challenges, and the
+//! number of rejected samples while expanding the secret vectors. Verification handles public data only.
 //!
 //! [FIPS 204]: https://doi.org/10.6028/NIST.FIPS.204
 
@@ -315,29 +315,30 @@ impl<P: ParameterSet> SigningKey<P> {
         sample::sample_in_ball::<P>(c, c_tilde);
         ntt::forward(c);
 
-        // z = y + c s1.
+        // z = y + c s1, rejected as soon as one polynomial is out of range. Which polynomial that
+        // is may be revealed: every coefficient of a rejected z is out of range with the same
+        // probability whatever the key.
         for ((z, y), s1) in z.iter_mut().zip(y.iter()).zip(self.s1.as_ref()) {
             ntt::dot(z, core::slice::from_ref(c), core::slice::from_ref(s1));
             ntt::inverse_to_montgomery(z);
             poly::add_assign(z, y);
             poly::reduce(z);
-        }
-        if z.iter().fold(false, |over, z| over | poly::exceeds(z, P::GAMMA1 - P::BETA)) {
-            return false;
+            if poly::exceeds(z, P::GAMMA1 - P::BETA) {
+                return false;
+            }
         }
 
-        // r0 = low bits of w - c s2. `y` is free from here on and serves as scratch space.
+        // r0 = low bits of w - c s2, with the same early rejection. `y` is free from here on and
+        // serves as scratch space.
         let t = &mut y[0];
-        let mut over = false;
         for (low, s2) in w0.iter_mut().zip(self.s2.as_ref()) {
             ntt::dot(t, core::slice::from_ref(c), core::slice::from_ref(s2));
             ntt::inverse_to_montgomery(t);
             poly::sub_assign(low, t);
             poly::reduce(low);
-            over |= poly::exceeds(low, P::GAMMA2 - P::BETA);
-        }
-        if over {
-            return false;
+            if poly::exceeds(low, P::GAMMA2 - P::BETA) {
+                return false;
+            }
         }
 
         // The hint lets the verifier recover w1 without t0.
@@ -346,11 +347,13 @@ impl<P: ParameterSet> SigningKey<P> {
             ntt::dot(t, core::slice::from_ref(c), core::slice::from_ref(t0));
             ntt::inverse_to_montgomery(t);
             poly::reduce(t);
-            over |= poly::exceeds(t, P::GAMMA2);
+            if poly::exceeds(t, P::GAMMA2) {
+                return false;
+            }
             poly::add_assign(low, t);
             ones += poly::make_hint(low, high, P::GAMMA2);
         }
-        if over || ones > P::OMEGA {
+        if ones > P::OMEGA {
             return false;
         }
 
