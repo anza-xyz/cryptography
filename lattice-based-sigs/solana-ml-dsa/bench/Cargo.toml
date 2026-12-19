@@ -3,6 +3,7 @@ name = "solana-ml-dsa-bench"
 version = "0.0.0"
 edition = "2021"
 publish = false
+default-run = "solana-ml-dsa-bench"
 description = "Benchmarks of solana-ml-dsa against other ML-DSA implementations"
 license = "Apache-2.0"
 
