@@ -8,7 +8,7 @@ use {
         field::{centered, Q},
         ntt::{INVERSE_SCALE, INVERSE_ZETAS, ZETAS},
         poly::{Poly, N},
-        sample::reject_uniform_scalar,
+        sample::{reject_bounded_scalar, reject_uniform_scalar},
     },
     core::arch::aarch64::*,
 };
@@ -237,6 +237,65 @@ pub fn reject_uniform(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -> usize
     reject_uniform_scalar(a, count, &bytes[pos..])
 }
 
+/// For each set of accepted positions among eight, the table lookup that moves the accepted
+/// bytes to the front, in order. The other lanes get index 255, which yields zero.
+static COMPACT: [[u8; 8]; 256] = {
+    let mut table = [[0xff; 8]; 256];
+    let mut mask = 0;
+    while mask < 256 {
+        let (mut from, mut to) = (0, 0);
+        while from < 8 {
+            if mask >> from & 1 == 1 {
+                table[mask][to] = from as u8;
+                to += 1;
+            }
+            from += 1;
+        }
+        mask += 1;
+    }
+    table
+};
+
+/// [`reject_bounded_scalar`], sixteen half-bytes at a time.
+///
+/// The accepted coefficients are moved together by a table lookup indexed by which half-bytes
+/// were accepted. That set is the one thing the rejection loop may reveal about its input; the
+/// scalar loop reveals it too, through the addresses it writes to.
+pub fn reject_bounded(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) -> usize {
+    const BITS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    let mut pos = 0;
+    // A step stores eight lanes twice, the second time at most eight coefficients further on.
+    while count + 16 <= N && pos + 8 <= bytes.len() {
+        // SAFETY: the load stays inside `bytes` and the stores inside `a`, by the loop condition.
+        unsafe {
+            let byte = vld1_u8(bytes.as_ptr().add(pos));
+            let (low, high) = (vand_u8(byte, vdup_n_u8(15)), vshr_n_u8::<4>(byte));
+            // The half-bytes in the order of the stream.
+            let t = vcombine_u8(vzip1_u8(low, high), vzip2_u8(low, high));
+            let (value, accepted) = if eta == 2 {
+                // t mod 5 without a division: exact for t < 15.
+                let quotient = vshrq_n_u8::<6>(vmulq_u8(t, vdupq_n_u8(13)));
+                let remainder = vmlsq_u8(t, quotient, vdupq_n_u8(5));
+                (vsubq_u8(vdupq_n_u8(2), remainder), vcltq_u8(t, vdupq_n_u8(15)))
+            } else {
+                (vsubq_u8(vdupq_n_u8(4), t), vcltq_u8(t, vdupq_n_u8(9)))
+            };
+            let bits = vandq_u8(accepted, vld1q_u8(BITS.as_ptr()));
+            let masks = [vaddv_u8(vget_low_u8(bits)), vaddv_u8(vget_high_u8(bits))];
+            crate::ct::declassify(&masks);
+            for (half, mask) in [vget_low_u8(value), vget_high_u8(value)].into_iter().zip(masks) {
+                let compact = vqtbl1_u8(vcombine_u8(half, half), vld1_u8(COMPACT[mask as usize].as_ptr()));
+                let wide = vmovl_s8(vreinterpret_s8_u8(compact));
+                vst1q_s32(a.as_mut_ptr().add(count), vmovl_s16(vget_low_s16(wide)));
+                vst1q_s32(a.as_mut_ptr().add(count + 4), vmovl_high_s16(wide));
+                count += mask.count_ones() as usize;
+            }
+        }
+        pos += 8;
+    }
+    reject_bounded_scalar(a, count, &bytes[pos..], eta)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     extern crate std;
@@ -280,6 +339,22 @@ pub(crate) mod tests {
             inverse_to_montgomery(&mut got);
             assert_eq!(canonical(&got), canonical(&want));
             assert!(max_abs(&got) < Q);
+        }
+    }
+
+    #[test]
+    fn reject_bounded_matches_scalar() {
+        for seed in 0..20u64 {
+            let noise = random_poly(seed, 127);
+            let bytes: Vec<u8> = (0..272).map(|i| (noise.0[i % 256] >> (i % 3)) as u8 ^ (i as u8)).collect();
+            for eta in [2, 4] {
+                for (start, len) in [(0, 272), (0, 136), (100, 136), (236, 136), (241, 30), (255, 9), (3, 5)] {
+                    let (mut want, mut got) = ([-9; N], [-9; N]);
+                    let count = reject_bounded_scalar(&mut want, start, &bytes[..len], eta);
+                    assert_eq!(reject_bounded(&mut got, start, &bytes[..len], eta), count);
+                    assert_eq!(got[..count], want[..count], "eta {eta}, from {start}, {len} bytes");
+                }
+            }
         }
     }
 

@@ -81,9 +81,14 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], hashed: Op
     }
 }
 
+#[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
+use crate::aarch64::reject_bounded;
+#[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
+use reject_bounded_scalar as reject_bounded;
+
 /// Appends coefficients in `[-eta, eta]` taken from the half-bytes of `bytes` until `a` is full;
 /// returns the new count.
-fn reject_bounded(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) -> usize {
+pub fn reject_bounded_scalar(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) -> usize {
     for &byte in bytes {
         for t in [(byte & 15) as i32, (byte >> 4) as i32] {
             if count == N {
@@ -106,8 +111,8 @@ fn reject_bounded(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) ->
 /// One vector of `ExpandS` (Algorithm 33): `s[r]` is derived from `rho_prime` and the counter
 /// `first + r`, so `s1` has `first = 0` and `s2` has `first = L`.
 ///
-/// The rejection loop reveals how many half-bytes were rejected, as in every implementation of
-/// the standard, but nothing about the accepted coefficients.
+/// The rejection loop reveals which half-bytes were rejected, as in every implementation of the
+/// standard, but nothing about the accepted coefficients.
 pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: usize) {
     let mut seeds = [[0u8; 66]; BATCH];
     for (chunk_index, chunk) in s.chunks_mut(BATCH).enumerate() {

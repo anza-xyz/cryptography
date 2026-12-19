@@ -27,8 +27,8 @@
 //!
 //! Signing and key generation execute no branch, memory access or variable-time instruction that
 //! depends on secret data, with the exceptions the standard itself makes: the number of signing
-//! attempts, which rejection test failed and on which polynomial, the rejected challenges, and the
-//! number of rejected samples while expanding the secret vectors. Verification handles public data only.
+//! attempts, which rejection test failed and on which polynomial, the rejected challenges, and
+//! which samples were rejected while expanding the secret vectors. Verification handles public data only.
 //!
 //! On AArch64 these operations also set the CPU's data-independent timing mode (`PSTATE.DIT`) while
 //! they run, because without it Apple silicon executes even branch-free code in data-dependent time.
