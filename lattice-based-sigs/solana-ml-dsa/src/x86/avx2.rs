@@ -293,6 +293,8 @@ pub unsafe fn unpack_z(a: &mut Poly, input: &[u8], bits: u32) {
     last[..2 * bytes].copy_from_slice(&input[62 * bytes..]);
     let x = eight(last.as_ptr(), bytes, shuffle, shifts, mask);
     _mm256_store_si256(out.add(31), _mm256_sub_epi32(gamma1, x));
+    // The input is the mask when signing.
+    crate::ct::wipe(&mut last);
 }
 
 /// [`reject_bounded_scalar`], sixteen half-bytes at a time, as the NEON code does it.
