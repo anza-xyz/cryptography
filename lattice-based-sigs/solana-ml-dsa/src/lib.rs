@@ -51,11 +51,22 @@ macro_rules! vectorized {
             unsafe fn avx2<R>(f: impl FnOnce() -> R) -> R {
                 f()
             }
+            // Always inlined, so that the body is compiled for the instructions of its caller.
+            // Defined out here so that the body is not inside the `unsafe` block.
+            let body = core::convert::identity(
+                #[inline(always)]
+                || $body,
+            );
             if crate::x86::avx2_available() {
                 // SAFETY: the CPU has AVX2.
-                unsafe { avx2(|| $body) }
+                unsafe { avx2(body) }
             } else {
-                $body
+                // Through a function, because the closure may only be callable once.
+                #[inline(always)]
+                fn plain<R>(f: impl FnOnce() -> R) -> R {
+                    f()
+                }
+                plain(body)
             }
         }
         #[cfg(not(all(target_arch = "x86_64", not(feature = "portable"))))]
