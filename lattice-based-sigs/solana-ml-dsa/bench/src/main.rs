@@ -123,8 +123,8 @@ macro_rules! bench_set {
             .collect();
 
         // Reference keys and signatures from this crate; every other library must reproduce them.
-        let (sk, vk) = SigningKey::<P>::generate(&seed);
-        let (sk_bytes, vk_bytes) = (sk.to_bytes(), vk.to_bytes());
+        let (sk, vk_bytes) = SigningKey::<P>::generate(&seed);
+        let (sk_bytes, vk) = (sk.to_bytes(), VerifyingKey::<P>::from_bytes(&vk_bytes));
         let signatures: Vec<_> = messages.iter().map(|m| sk.sign_deterministic(m, CONTEXT).unwrap()).collect();
         type Sig = <P as ParameterSet>::Signature;
         let mut sink = [0u8; core::mem::size_of::<Sig>()];
@@ -175,8 +175,8 @@ macro_rules! bench_set {
 
         let keygen = [
             time(200, |_| {
-                let (sk, vk) = SigningKey::<P>::generate(black_box(&seed));
-                black_box((sk.to_bytes(), vk.to_bytes()));
+                let (sk, vk_bytes) = SigningKey::<P>::generate(black_box(&seed));
+                black_box((sk.to_bytes(), vk_bytes));
             }),
             time(200, |_| unsafe {
                 black_box((native.keypair)(pk_out.as_mut_ptr(), sk_out.as_mut_ptr(), black_box(&seed).as_ptr()));

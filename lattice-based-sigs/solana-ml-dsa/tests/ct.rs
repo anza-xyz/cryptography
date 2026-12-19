@@ -12,7 +12,7 @@
 //! the library declassifies (the outcome of each rejection test, rejected challenges, and the
 //! finished signature). Outside Valgrind this is an ordinary sign-and-verify test.
 
-use solana_ml_dsa::{classify, declassify, MlDsa44, MlDsa65, MlDsa87, ParameterSet, SigningKey};
+use solana_ml_dsa::{classify, declassify, MlDsa44, MlDsa65, MlDsa87, ParameterSet, SigningKey, VerifyingKey};
 
 /// Offset of the secret seed `K` in an encoded signing key, after the public `rho`.
 const K_AT: usize = 32;
@@ -21,7 +21,7 @@ const S1_AT: usize = 128;
 
 fn sign_with_secret_inputs<P: ParameterSet>() {
     for round in 0..4u8 {
-        let (sk, vk) = SigningKey::<P>::generate(&[round; 32]);
+        let (sk, vk_bytes) = SigningKey::<P>::generate(&[round; 32]);
         let sk_bytes = sk.to_bytes();
         let rnd = [round.wrapping_mul(37); 32];
         classify(&sk_bytes.as_ref()[K_AT..K_AT + 32]);
@@ -34,7 +34,7 @@ fn sign_with_secret_inputs<P: ParameterSet>() {
 
         // The signature is public; the key bytes are checked no further.
         declassify(signature.as_ref());
-        assert!(vk.verify(&message, b"ct", &signature).is_ok());
+        assert!(VerifyingKey::<P>::from_bytes(&vk_bytes).verify(&message, b"ct", &signature).is_ok());
         declassify(sk_bytes.as_ref());
     }
 }

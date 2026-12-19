@@ -13,8 +13,8 @@ use {
 };
 
 fn run<P: ParameterSet>(operation: &str) {
-    let (sk, vk) = SigningKey::<P>::generate(&[0x5a; 32]);
-    let (sk_bytes, vk_bytes) = (sk.to_bytes(), vk.to_bytes());
+    let (sk, vk_bytes) = SigningKey::<P>::generate(&[0x5a; 32]);
+    let (sk_bytes, vk) = (sk.to_bytes(), VerifyingKey::<P>::from_bytes(&vk_bytes));
     let signature = sk.sign_deterministic(b"message", b"").unwrap();
     let started = Instant::now();
     let mut count = 0u32;

@@ -7,12 +7,13 @@
 //! ```
 //! use solana_ml_dsa::{MlDsa65, SigningKey, VerifyingKey};
 //!
-//! let (signing_key, verifying_key) = SigningKey::<MlDsa65>::generate(&[7; 32]);
+//! // Key generation gives the private key ready for signing and the public key as the byte
+//! // string of the standard, which is how it travels.
+//! let (signing_key, public_key) = SigningKey::<MlDsa65>::generate(&[7; 32]);
 //! let signature = signing_key.sign(b"message", b"context", &[9; 32]).unwrap();
-//! assert!(verifying_key.verify(b"message", b"context", &signature).is_ok());
 //!
-//! // Keys travel as the byte strings of the standard.
-//! let verifying_key = VerifyingKey::<MlDsa65>::from_bytes(&verifying_key.to_bytes());
+//! let verifying_key = VerifyingKey::<MlDsa65>::from_bytes(&public_key);
+//! assert!(verifying_key.verify(b"message", b"context", &signature).is_ok());
 //! assert!(verifying_key.verify(b"other message", b"context", &signature).is_err());
 //! ```
 //!
@@ -185,12 +186,13 @@ impl<P: ParameterSet> SigningKey<P> {
         }
     }
 
-    /// `ML-DSA.KeyGen_internal` (Algorithm 6): the key pair determined by the seed `xi`.
-    pub fn generate(seed: &[u8; SEED_LEN]) -> (Self, VerifyingKey<P>) {
+    /// `ML-DSA.KeyGen_internal` (Algorithm 6): the private key determined by the seed `xi`, and
+    /// the encoding of its public key.
+    pub fn generate(seed: &[u8; SEED_LEN]) -> (Self, P::VerifyingKeyBytes) {
         let _dit = dit::Guard::new();
-        // Both keys are filled in place: they are tens of kilobytes, too large to move around.
-        let mut pair = (Self::zeroed(), VerifyingKey::<P>::zeroed());
-        let (sk, vk) = (&mut pair.0, &mut pair.1);
+        // The key is filled in place: it is tens of kilobytes, too large to move around.
+        let mut pair = (Self::zeroed(), P::VerifyingKeyBytes::zeroed());
+        let (sk, vk_bytes) = (&mut pair.0, &mut pair.1);
 
         let mut expanded = [0u8; 128];
         hash(&[seed, &[P::K as u8, P::L as u8]], &mut expanded);
@@ -200,8 +202,6 @@ impl<P: ParameterSet> SigningKey<P> {
         sk_bytes[32..64].copy_from_slice(&expanded[96..]);
 
         sample::expand_a::<P>(sk.matrix.as_mut(), &rho);
-        vk.matrix.as_mut().copy_from_slice(sk.matrix.as_ref());
-
         let rho_prime: &[u8; 64] = expanded[32..96].try_into().unwrap();
         sample::expand_s::<P>(sk.s1.as_mut(), rho_prime, 0);
         sample::expand_s::<P>(sk.s2.as_mut(), rho_prime, P::L);
@@ -212,17 +212,8 @@ impl<P: ParameterSet> SigningKey<P> {
         }
         for_each(sk.s1.as_mut(), ntt::forward);
 
-        // t = A s1 + s2, split into t1 and t0.
-        matrix_mul::<P>(vk.t1.as_mut(), sk.matrix.as_ref(), sk.s1.as_ref());
-        for ((high, low), s2) in vk.t1.as_mut().iter_mut().zip(sk.t0.as_mut()).zip(sk.s2.as_ref()) {
-            ntt::inverse_to_montgomery(high);
-            poly::add_assign(high, s2);
-            poly::freeze_all(high);
-            poly::power2round(high, low);
-        }
-        vk.finish(&rho);
-
-        sk_bytes[64..Self::S1_AT].copy_from_slice(&vk.tr);
+        Self::encode_public(vk_bytes, sk.t0.as_mut(), &rho, sk.matrix.as_ref(), sk.s1.as_ref(), sk.s2.as_ref());
+        sk_bytes[64..Self::S1_AT].copy_from_slice(&public_key_hash(vk_bytes.as_ref()));
         for (poly, out) in sk.t0.as_ref().iter().zip(sk_bytes[Self::T0_AT..].chunks_exact_mut(packed_len(D))) {
             encode::pack_t0(out, poly);
         }
@@ -231,13 +222,40 @@ impl<P: ParameterSet> SigningKey<P> {
         pair
     }
 
+    /// Computes `t = A s1 + s2` from `s1` in the transform domain and `s2` outside it, and splits
+    /// it with `Power2Round`: the high part goes into the public key encoding (`pkEncode`,
+    /// Algorithm 22) and the low part into `t0`.
+    fn encode_public(
+        vk_bytes: &mut P::VerifyingKeyBytes,
+        t0: &mut [Poly],
+        rho: &[u8; 32],
+        matrix: &[Poly],
+        s1: &[Poly],
+        s2: &[Poly],
+    ) {
+        let vk_bytes = vk_bytes.as_mut();
+        vk_bytes[..32].copy_from_slice(rho);
+        matrix_mul::<P>(t0, matrix, s1);
+        let t1_bytes = vk_bytes[32..].chunks_exact_mut(packed_len(encode::T1_BITS));
+        for ((low, s2), out) in t0.iter_mut().zip(s2).zip(t1_bytes) {
+            ntt::inverse_to_montgomery(low);
+            poly::add_assign(low, s2);
+            poly::freeze_all(low);
+            let mut t1 = *low;
+            poly::power2round(&mut t1, low);
+            encode::pack_t1(out, &t1);
+        }
+    }
+
     /// Decodes a private key (`skDecode`, Algorithm 25) and expands it.
     ///
     /// Fails if a coefficient of `s1` or `s2` is outside `[-ETA, ETA]`. The public key hash inside
     /// the encoding is taken as is, as the standard specifies.
     pub fn from_bytes(bytes: &P::SigningKeyBytes) -> Result<Self, Error> {
         let _dit = dit::Guard::new();
-        let mut key = Self::zeroed();
+        // Built inside the result, so that returning it does not move tens of kilobytes.
+        let mut result = Ok(Self::zeroed());
+        let key = result.as_mut().unwrap_or_else(|_| unreachable!());
         key.bytes = *bytes;
         let bytes = bytes.as_ref();
         let mut valid = true;
@@ -259,7 +277,7 @@ impl<P: ParameterSet> SigningKey<P> {
         for_each(key.s1.as_mut(), ntt::forward);
         for_each(key.s2.as_mut(), ntt::forward);
         for_each(key.t0.as_mut(), ntt::forward);
-        Ok(key)
+        result
     }
 
     /// The encoded private key (`skEncode`, Algorithm 24).
@@ -400,22 +418,16 @@ impl<P: ParameterSet> SigningKey<P> {
     pub fn verifying_key(&self) -> VerifyingKey<P> {
         let _dit = dit::Guard::new();
         let bytes = self.bytes.as_ref();
-        let mut vk = VerifyingKey::<P>::zeroed();
-        vk.matrix.as_mut().copy_from_slice(self.matrix.as_ref());
-        matrix_mul::<P>(vk.t1.as_mut(), self.matrix.as_ref(), self.s1.as_ref());
-        let mut s2 = Poly::ZERO;
-        let mut t0 = Poly::ZERO;
-        for (high, input) in vk.t1.as_mut().iter_mut().zip(bytes[Self::S2_AT..].chunks_exact(Self::ETA_LEN)) {
-            encode::unpack_eta::<P>(&mut s2, input);
-            ntt::inverse_to_montgomery(high);
-            poly::add_assign(high, &s2);
-            poly::freeze_all(high);
-            poly::power2round(high, &mut t0);
+        let (mut s2, mut t0) = (P::VecK::zeroed(), P::VecK::zeroed());
+        for (poly, input) in s2.as_mut().iter_mut().zip(bytes[Self::S2_AT..].chunks_exact(Self::ETA_LEN)) {
+            encode::unpack_eta::<P>(poly, input);
         }
-        s2.zeroize();
-        t0.zeroize();
-        vk.finish(bytes[..32].try_into().unwrap());
-        vk
+        let mut vk_bytes = P::VerifyingKeyBytes::zeroed();
+        let rho = bytes[..32].try_into().unwrap();
+        Self::encode_public(&mut vk_bytes, t0.as_mut(), rho, self.matrix.as_ref(), self.s1.as_ref(), s2.as_ref());
+        s2.as_mut().zeroize();
+        t0.as_mut().zeroize();
+        VerifyingKey::expand(&vk_bytes, |matrix| matrix.copy_from_slice(self.matrix.as_ref()))
     }
 }
 
@@ -467,22 +479,8 @@ impl<P: ParameterSet> VerifyingKey<P> {
         }
     }
 
-    /// Completes a key whose matrix is set and whose `t1` field holds `t1` itself: encodes it,
-    /// hashes the encoding and brings `t1` into its stored form.
-    fn finish(&mut self, rho: &[u8; 32]) {
-        let bytes = self.bytes.as_mut();
-        bytes[..32].copy_from_slice(rho);
-        for (poly, out) in self.t1.as_mut().iter_mut().zip(bytes[32..].chunks_exact_mut(packed_len(encode::T1_BITS))) {
-            encode::pack_t1(out, poly);
-            poly::shift_left_d(poly);
-            ntt::forward(poly);
-        }
-        self.tr = public_key_hash(bytes);
-    }
-
-    /// Decodes a public key (`pkDecode`, Algorithm 23) and expands it. Every byte string of the
-    /// right length is a public key.
-    pub fn from_bytes(bytes: &P::VerifyingKeyBytes) -> Self {
+    /// Expands the encoded key `bytes`, whose matrix `fill_matrix` writes.
+    fn expand(bytes: &P::VerifyingKeyBytes, fill_matrix: impl FnOnce(&mut [Poly])) -> Self {
         let mut vk = Self::zeroed();
         vk.bytes = *bytes;
         let bytes = bytes.as_ref();
@@ -491,9 +489,15 @@ impl<P: ParameterSet> VerifyingKey<P> {
             poly::shift_left_d(poly);
             ntt::forward(poly);
         }
-        sample::expand_a::<P>(vk.matrix.as_mut(), bytes[..32].try_into().unwrap());
+        fill_matrix(vk.matrix.as_mut());
         vk.tr = public_key_hash(bytes);
         vk
+    }
+
+    /// Decodes a public key (`pkDecode`, Algorithm 23) and expands it. Every byte string of the
+    /// right length is a public key.
+    pub fn from_bytes(bytes: &P::VerifyingKeyBytes) -> Self {
+        Self::expand(bytes, |matrix| sample::expand_a::<P>(matrix, bytes.as_ref()[..32].try_into().unwrap()))
     }
 
     /// The encoded public key (`pkEncode`, Algorithm 22).

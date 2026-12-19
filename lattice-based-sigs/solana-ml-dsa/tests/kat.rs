@@ -105,8 +105,8 @@ fn keygen() {
         for (test, want) in tests {
             dispatch!(group["parameterSet"].as_str().unwrap(), P => {
                 let seed = hx(&test, "seed").try_into().unwrap();
-                let (sk, vk) = SigningKey::<P>::generate(&seed);
-                assert_eq!(vk.to_bytes().as_slice(), hx(&want, "pk"), "tcId {}", test["tcId"]);
+                let (sk, vk_bytes) = SigningKey::<P>::generate(&seed);
+                assert_eq!(vk_bytes.as_slice(), hx(&want, "pk"), "tcId {}", test["tcId"]);
                 assert_eq!(sk.to_bytes().as_slice(), hx(&want, "sk"), "tcId {}", test["tcId"]);
                 // Decoding and re-deriving give the same keys.
                 let sk = SigningKey::<P>::from_bytes(&sk.to_bytes()).unwrap();
