@@ -56,12 +56,15 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], mut hashed
     // How much of the message the hash has absorbed, and how much of it is final.
     let (mut absorbed, mut ready) = (0, 0);
     let mut seeds = [[0u8; 34]; BATCH];
-    for start in (0..matrix.len()).step_by(BATCH) {
+    // A full batch fills whole Keccak calls where the batch width divides it, and the hash would
+    // then need calls of its own: one polynomial fewer leaves it room.
+    let batch = if hashed.is_some() && BATCH.is_multiple_of(solana_keccak::batch_width()) { BATCH - 1 } else { BATCH };
+    for start in (0..matrix.len()).step_by(batch) {
         if let Some(hashed) = &mut hashed {
             ready = (hashed.complete)(&matrix[..start], hashed.message);
         }
         let chunk = &mut matrix[start..];
-        let n = chunk.len().min(BATCH);
+        let n = chunk.len().min(batch);
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
             seed[..32].copy_from_slice(rho);
             seed[32] = ((start + i) % P::L) as u8;
@@ -180,19 +183,19 @@ pub fn squeeze_mask<P: ParameterSet>(
     kappa: u16,
     mut alongside: Option<&mut ChallengeHash>,
 ) {
-    let mut seeds = [[0u8; 66]; 3];
+    let mut seeds = [[0u8; 66]; MASK_GROUP];
+    let width = solana_keccak::batch_width();
     let mut first = 0;
     while first < P::L {
-        // A three if the rest is odd, then pairs. The backends that permute three states at
-        // once have room for a state of the challenge hash next to a pair.
-        let n = if (P::L - first) % 2 == 1 { 3 } else { 2 };
+        let n = mask_group(P::L - first, width, alongside.is_some());
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
             seed[..64].copy_from_slice(rho_second);
             seed[64..].copy_from_slice(&kappa.wrapping_add((first + i) as u16).to_le_bytes());
         }
-        let mut xof = SpongeBatch::<3>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
+        let mut xof = SpongeBatch::<MASK_GROUP>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
         for block_index in 0..MASK_BLOCKS {
-            let rider = alongside.as_deref_mut().filter(|_| n == 2).map(ChallengeHash::advance);
+            // The challenge hash rides along where the Keccak call has room for it.
+            let rider = alongside.as_deref_mut().filter(|_| n < width).map(ChallengeHash::advance);
             xof.squeeze_block_with(rider, |i, block| {
                 bytes.0[first + i][block_index * RATE_SHAKE256..][..RATE_SHAKE256].copy_from_slice(block);
             });
@@ -200,6 +203,28 @@ pub fn squeeze_mask<P: ParameterSet>(
         first += n;
     }
     crate::ct::wipe(seeds.as_flattened_mut());
+}
+
+/// The most polynomials of the mask squeezed together.
+const MASK_GROUP: usize = 4;
+
+/// How many polynomials of the mask to squeeze together, of the `rest` still to do, when the
+/// batched Keccak permutation takes `width` states at once and `rider` says whether a state of
+/// the challenge hash goes along.
+fn mask_group(rest: usize, width: usize, rider: bool) -> usize {
+    if width >= 4 {
+        // Groups as even as possible, that leave room for the challenge hash if it comes along.
+        let room = if rider { width - 1 } else { width };
+        let groups = rest.div_ceil(room.min(MASK_GROUP));
+        rest.div_ceil(groups)
+    } else if rest % 2 == 1 {
+        // A three if the rest is odd, then pairs: the backends that permute three states at
+        // once have room for a state of the challenge hash next to a pair. Without batching, the
+        // grouping makes no difference.
+        3
+    } else {
+        2
+    }
 }
 
 /// The second half of `ExpandMask`: the vector `y` of the bytes of [`squeeze_mask`].
