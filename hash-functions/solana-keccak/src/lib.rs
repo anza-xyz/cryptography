@@ -169,9 +169,9 @@ impl Sponge {
         Self { state: [0; 25], rate, pos: 0, suffix, squeezing: false }
     }
 
-    /// Absorbs `data`. Must not be called after squeezing has started.
+    /// Absorbs `data`, which must be empty once the input has been padded.
     pub fn update(&mut self, mut data: &[u8]) {
-        debug_assert!(!self.squeezing, "update after squeeze");
+        debug_assert!(data.is_empty() || !self.squeezing, "update after padding");
         while !data.is_empty() {
             self.permute_if_due();
             let take = data.len().min(self.rate - self.pos);
