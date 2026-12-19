@@ -13,20 +13,29 @@ pub const fn packed_len(bits: u32) -> usize {
     N * bits as usize / 8
 }
 
+/// Coefficients handled per step: the fewest (of 4 or 8) whose bits fill whole bytes.
+const fn group(bits: u32) -> usize {
+    if bits.is_multiple_of(2) {
+        4
+    } else {
+        8
+    }
+}
+
 /// Writes the low `bits` bits of `f(coefficient)` for every coefficient, little-endian.
+///
+/// Always inlined so that `bits` is a constant in the loop.
 #[inline(always)]
 fn pack(out: &mut [u8], a: &Poly, bits: u32, f: impl Fn(i32) -> i32) {
     debug_assert_eq!(out.len(), packed_len(bits));
-    let (mut acc, mut filled, mut pos) = (0u64, 0, 0);
-    for &x in &a.0 {
-        acc |= (f(x) as u32 as u64) << filled;
-        filled += bits;
-        while filled >= 8 {
-            out[pos] = acc as u8;
-            pos += 1;
-            acc >>= 8;
-            filled -= 8;
+    let group = group(bits);
+    let bytes = group * bits as usize / 8;
+    for (coeffs, out) in a.0.chunks_exact(group).zip(out.chunks_exact_mut(bytes)) {
+        let mut acc = 0u128;
+        for (i, &x) in coeffs.iter().enumerate() {
+            acc |= (f(x) as u32 as u128) << (i as u32 * bits);
         }
+        out.copy_from_slice(&acc.to_le_bytes()[..bytes]);
     }
 }
 
@@ -34,16 +43,15 @@ fn pack(out: &mut [u8], a: &Poly, bits: u32, f: impl Fn(i32) -> i32) {
 #[inline(always)]
 fn unpack(a: &mut Poly, input: &[u8], bits: u32, f: impl Fn(i32) -> i32) {
     debug_assert_eq!(input.len(), packed_len(bits));
-    let (mut acc, mut filled, mut pos) = (0u64, 0, 0);
-    for x in &mut a.0 {
-        while filled < bits {
-            acc |= (input[pos] as u64) << filled;
-            pos += 1;
-            filled += 8;
+    let group = group(bits);
+    let bytes = group * bits as usize / 8;
+    for (coeffs, input) in a.0.chunks_exact_mut(group).zip(input.chunks_exact(bytes)) {
+        let mut buf = [0u8; 16];
+        buf[..bytes].copy_from_slice(input);
+        let acc = u128::from_le_bytes(buf);
+        for (i, x) in coeffs.iter_mut().enumerate() {
+            *x = f(((acc >> (i as u32 * bits)) as u32 & ((1 << bits) - 1)) as i32);
         }
-        *x = f((acc & ((1 << bits) - 1)) as i32);
-        acc >>= bits;
-        filled -= bits;
     }
 }
 
