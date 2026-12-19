@@ -1,7 +1,7 @@
 //! Runs one operation in a loop for a few seconds, for use under a sampling profiler:
 //! `cargo run --release --bin profile -- 44 sign & sample profile 3`.
 //!
-//! Arguments: the parameter set (44, 65 or 87) and the operation (keygen, sign, verify,
+//! Arguments: the parameter set (44, 65 or 87) and the operation (keygen, keygen-encoded, sign, verify,
 //! load-signing-key, load-verifying-key, sign-from-bytes or verify-from-bytes).
 
 use {
@@ -20,6 +20,7 @@ fn run<P: ParameterSet>(operation: &str) {
     let mut count = 0u32;
     while started.elapsed() < Duration::from_secs(6) {
         match operation {
+            "keygen-encoded" => drop(black_box(SigningKey::<P>::generate_encoded(black_box(&[0x5a; 32])))),
             "keygen" => drop(black_box(SigningKey::<P>::generate(black_box(&[0x5a; 32])))),
             "sign" => drop(black_box(sk.sign_deterministic(&count.to_le_bytes(), b"").unwrap())),
             "verify" => vk.verify(b"message", b"", black_box(&signature)).unwrap(),

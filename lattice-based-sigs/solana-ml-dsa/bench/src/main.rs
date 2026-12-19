@@ -5,8 +5,9 @@
 //! library allows it, so that all of them make the same number of signing attempts; `aws-lc-rs`
 //! only signs hedged, so its attempt count averages to the same value in expectation only.
 //!
-//! "loaded key" rows use each library's reusable key object; "key bytes" rows include decoding
-//! the encoded key. For libraries without a key object the two are the same measurement.
+//! Key generation produces the encoded key pair. "loaded key" rows use each library's reusable
+//! key object; "key bytes" rows include decoding the encoded key. For libraries without a key
+//! object the two are the same measurement.
 
 // RustCrypto deprecates the expanded signing key encoding in favour of seeds, but it is the
 // encoding of the standard and the one every other library here takes.
@@ -175,8 +176,7 @@ macro_rules! bench_set {
 
         let keygen = [
             time(200, |_| {
-                let (sk, vk_bytes) = SigningKey::<P>::generate(black_box(&seed));
-                black_box((sk.to_bytes(), vk_bytes));
+                black_box(SigningKey::<P>::generate_encoded(black_box(&seed)));
             }),
             time(200, |_| unsafe {
                 black_box((native.keypair)(pk_out.as_mut_ptr(), sk_out.as_mut_ptr(), black_box(&seed).as_ptr()));
