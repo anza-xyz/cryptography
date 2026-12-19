@@ -59,8 +59,10 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], mut hashed
     let (mut absorbed, mut ready) = (0, 0);
     let mut seeds = [[0u8; 34]; BATCH];
     // A full batch fills whole Keccak calls where the batch width divides it, and the hash would
-    // then need calls of its own: one polynomial fewer leaves it room.
-    let batch = if hashed.is_some() && BATCH.is_multiple_of(solana_keccak::batch_width()) { BATCH - 1 } else { BATCH };
+    // then need calls of its own: one polynomial fewer leaves it room. Without batching there is
+    // no room to leave.
+    let width = solana_keccak::batch_width();
+    let batch = if hashed.is_some() && width > 1 && BATCH.is_multiple_of(width) { BATCH - 1 } else { BATCH };
     for start in (0..matrix.len()).step_by(batch) {
         if let Some(hashed) = &mut hashed {
             ready = (hashed.complete)(&matrix[..start], hashed.message);
