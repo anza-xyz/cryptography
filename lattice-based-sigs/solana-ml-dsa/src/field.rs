@@ -5,7 +5,7 @@ pub const Q: i32 = 8_380_417;
 /// Number of bits dropped from `t` (`Power2Round`).
 pub const D: u32 = 13;
 /// `Q^-1 mod 2^32`.
-const QINV: i32 = 58_728_449;
+pub const QINV: i32 = 58_728_449;
 
 /// `a * 2^-32 mod Q` for `|a| < 2^31 * Q`; the result lies strictly between `-Q` and `Q`.
 #[inline(always)]

@@ -171,7 +171,9 @@ pub mod portable {
 
 #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
 use crate::aarch64 as backend;
-#[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
+#[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+use crate::x86 as backend;
+#[cfg(not(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "portable"))))]
 use portable as backend;
 
 /// In-place forward transform. Input coefficients must be below `Q` in absolute value; output

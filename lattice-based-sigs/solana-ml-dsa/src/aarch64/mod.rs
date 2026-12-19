@@ -8,7 +8,7 @@ use {
         field::{centered, Q},
         ntt::{INVERSE_SCALE, INVERSE_ZETAS, ZETAS},
         poly::{Poly, N},
-        sample::{reject_bounded_scalar, reject_uniform_scalar},
+        sample::{reject_bounded_scalar, reject_uniform_scalar, COMPACT},
     },
     core::arch::aarch64::*,
 };
@@ -259,25 +259,6 @@ pub fn reject_uniform(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -> usize
     }
     reject_uniform_scalar(a, count, &bytes[pos..])
 }
-
-/// For each set of accepted positions among eight, the table lookup that moves the accepted
-/// bytes to the front, in order. The other lanes get index 255, which yields zero.
-static COMPACT: [[u8; 8]; 256] = {
-    let mut table = [[0xff; 8]; 256];
-    let mut mask = 0;
-    while mask < 256 {
-        let (mut from, mut to) = (0, 0);
-        while from < 8 {
-            if mask >> from & 1 == 1 {
-                table[mask][to] = from as u8;
-                to += 1;
-            }
-            from += 1;
-        }
-        mask += 1;
-    }
-    table
-};
 
 /// [`reject_bounded_scalar`], sixteen half-bytes at a time.
 ///

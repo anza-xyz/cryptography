@@ -31,7 +31,9 @@ pub fn reject_uniform_scalar(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -
 
 #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
 use crate::aarch64::reject_uniform;
-#[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
+#[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+use crate::x86::reject_uniform;
+#[cfg(not(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "portable"))))]
 use reject_uniform_scalar as reject_uniform;
 
 /// A SHAKE256 hash computed alongside `ExpandA`.
@@ -103,8 +105,30 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], mut hashed
 
 #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
 use crate::aarch64::reject_bounded;
-#[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
+#[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+use crate::x86::reject_bounded;
+#[cfg(not(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "portable"))))]
 use reject_bounded_scalar as reject_bounded;
+
+/// For each set of accepted positions among eight, the table lookup that moves the accepted
+/// bytes to the front, in order. The other lanes get index 255, which yields zero.
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "portable")))]
+pub static COMPACT: [[u8; 8]; 256] = {
+    let mut table = [[0xff; 8]; 256];
+    let mut mask = 0;
+    while mask < 256 {
+        let (mut from, mut to) = (0, 0);
+        while from < 8 {
+            if mask >> from & 1 == 1 {
+                table[mask][to] = from as u8;
+                to += 1;
+            }
+            from += 1;
+        }
+        mask += 1;
+    }
+    table
+};
 
 /// Appends coefficients in `[-eta, eta]` taken from the half-bytes of `bytes` until `a` is full;
 /// returns the new count.

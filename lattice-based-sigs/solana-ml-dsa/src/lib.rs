@@ -53,6 +53,8 @@ mod params;
 mod poly;
 mod sample;
 mod sparse;
+#[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+mod x86;
 
 #[cfg(feature = "ct-testing")]
 #[doc(hidden)]

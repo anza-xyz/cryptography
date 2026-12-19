@@ -99,10 +99,20 @@ pub const fn z_bits<P: ParameterSet>() -> u32 {
 }
 
 pub fn pack_z<P: ParameterSet>(out: &mut [u8], a: &Poly) {
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if crate::x86::avx2_available() {
+        // SAFETY: the CPU has AVX2.
+        return unsafe { crate::x86::pack_z_avx2(out, a, z_bits::<P>()) };
+    }
     pack(out, a, z_bits::<P>(), |x| P::GAMMA1 - x);
 }
 
 pub fn unpack_z<P: ParameterSet>(a: &mut Poly, input: &[u8]) {
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if crate::x86::avx2_available() {
+        // SAFETY: the CPU has AVX2.
+        return unsafe { crate::x86::unpack_z_avx2(a, input, z_bits::<P>()) };
+    }
     unpack(a, input, z_bits::<P>(), |x| P::GAMMA1 - x);
 }
 

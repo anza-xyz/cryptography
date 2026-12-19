@@ -59,10 +59,19 @@ fn micro() {
     transform("ntt, portable Montgomery", ntt::portable::forward_montgomery);
     #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
     transform("ntt, NEON Montgomery", crate::aarch64::tests::forward_montgomery);
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if crate::x86::avx2_available() {
+        transform("ntt, AVX2", crate::x86::tests::avx2_forward);
+        transform("inverse ntt, AVX2", crate::x86::tests::avx2_inverse);
+    }
 
     let mut out = Poly::ZERO;
     time("dot, 1 term", || ntt::dot(black_box(&mut out), &matrix[..1], &matrix[4..5]));
     time("dot, 4 terms", || ntt::dot(black_box(&mut out), &matrix[..4], &matrix[4..8]));
+    #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+    if crate::x86::avx2_available() {
+        time("dot, 4 terms, AVX2", || crate::x86::tests::avx2_dot(black_box(&mut out), &matrix[..4], &matrix[4..8]));
+    }
     let mut low = Poly::ZERO;
     time("decompose", || {
         let mut b = a;
