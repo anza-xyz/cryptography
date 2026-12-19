@@ -1777,6 +1777,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-keccak"
+version = "0.1.0"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "hex",
+ "zeroize",
+]
+
+[[package]]
+name = "solana-ml-dsa"
+version = "0.1.0"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "hex",
+ "serde_json",
+ "sha2 0.11.1",
+ "solana-keccak",
+ "zeroize",
+]
+
+[[package]]
 name = "solana-secp256r1"
 version = "0.1.0"
 dependencies = [
@@ -2302,9 +2323,9 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.9.1"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
  "zeroize_derive",
 ]
