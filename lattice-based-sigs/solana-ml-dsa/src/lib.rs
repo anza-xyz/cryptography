@@ -233,7 +233,6 @@ impl<P: ParameterSet> SigningKey<P> {
         sk_bytes[..32].copy_from_slice(&rho);
         sk_bytes[32..64].copy_from_slice(&expanded[96..]);
 
-        sample::expand_a::<P>(sk.matrix.as_mut(), &rho, None);
         let rho_prime: &[u8; 64] = expanded[32..96].try_into().unwrap();
         let (mut s1, mut s2) = (P::VecL::zeroed(), P::VecK::zeroed());
         sample::expand_s::<P>(s1.as_mut(), rho_prime, 0);
@@ -251,10 +250,24 @@ impl<P: ParameterSet> SigningKey<P> {
         }
         for_each(s1.as_mut(), ntt::forward);
 
-        Self::encode_public(vk_bytes, sk.t0.as_mut(), &rho, sk.matrix.as_ref(), s1.as_ref(), s2.as_ref());
+        // The public key is encoded row by row as the matrix is expanded, so that its hash can
+        // be computed alongside the rest of the matrix.
+        let vk_bytes = vk_bytes.as_mut();
+        vk_bytes[..32].copy_from_slice(&rho);
+        let (t0, mut rows) = (sk.t0.as_mut(), 0);
+        let hashed = sample::Hashed {
+            message: vk_bytes,
+            digest: &mut sk_bytes[64..Self::S1_AT],
+            complete: &mut |matrix, vk_bytes| {
+                let complete = matrix.len() / P::L;
+                Self::encode_public(&mut vk_bytes[32..], t0, matrix, s1.as_ref(), s2.as_ref(), rows..complete);
+                rows = complete;
+                32 + rows * packed_len(encode::T1_BITS)
+            },
+        };
+        sample::expand_a::<P>(sk.matrix.as_mut(), &rho, Some(hashed));
         s1.as_mut().zeroize();
         s2.as_mut().zeroize();
-        sk_bytes[64..Self::S1_AT].copy_from_slice(&public_key_hash(vk_bytes.as_ref()));
         for (poly, out) in sk.t0.as_ref().iter().zip(sk_bytes[Self::T0_AT..].chunks_exact_mut(packed_len(D))) {
             encode::pack_t0(out, poly);
         }
@@ -263,28 +276,28 @@ impl<P: ParameterSet> SigningKey<P> {
         }
     }
 
-    /// Computes `t = A s1 + s2` from `s1` in the transform domain and `s2` outside it, and splits
-    /// it with `Power2Round`: the high part goes into the public key encoding (`pkEncode`,
-    /// Algorithm 22) and the low part into `t0`.
+    /// Computes the given rows of `t = A s1 + s2`, from `s1` in the transform domain and `s2`
+    /// outside it, and splits them with `Power2Round`: the high part goes into `t1_bytes`, the
+    /// second part of the public key encoding (`pkEncode`, Algorithm 22), and the low part into
+    /// `t0`. Only those rows of the matrix are read.
     fn encode_public(
-        vk_bytes: &mut P::VerifyingKeyBytes,
+        t1_bytes: &mut [u8],
         t0: &mut [Poly],
-        rho: &[u8; 32],
         matrix: &[Poly],
         s1: &[Poly],
         s2: &[Poly],
+        rows: core::ops::Range<usize>,
     ) {
-        let vk_bytes = vk_bytes.as_mut();
-        vk_bytes[..32].copy_from_slice(rho);
-        matrix_mul::<P>(t0, matrix, s1);
-        let t1_bytes = vk_bytes[32..].chunks_exact_mut(packed_len(encode::T1_BITS));
-        for ((low, s2), out) in t0.iter_mut().zip(s2).zip(t1_bytes) {
+        let t1_len = packed_len(encode::T1_BITS);
+        for row in rows {
+            let low = &mut t0[row];
+            ntt::dot(low, &matrix[row * P::L..][..P::L], s1);
             ntt::inverse_to_montgomery(low);
-            poly::add_assign(low, s2);
+            poly::add_assign(low, &s2[row]);
             poly::freeze_all(low);
             let mut t1 = *low;
             poly::power2round(&mut t1, low);
-            encode::pack_t1(out, &t1);
+            encode::pack_t1(&mut t1_bytes[row * t1_len..][..t1_len], &t1);
         }
     }
 
@@ -470,8 +483,9 @@ impl<P: ParameterSet> SigningKey<P> {
         }
         for_each(s1.as_mut(), ntt::forward);
         let mut vk_bytes = P::VerifyingKeyBytes::zeroed();
-        let rho = bytes[..32].try_into().unwrap();
-        Self::encode_public(&mut vk_bytes, t0.as_mut(), rho, self.matrix.as_ref(), s1.as_ref(), s2.as_ref());
+        vk_bytes.as_mut()[..32].copy_from_slice(&bytes[..32]);
+        let t1_bytes = &mut vk_bytes.as_mut()[32..];
+        Self::encode_public(t1_bytes, t0.as_mut(), self.matrix.as_ref(), s1.as_ref(), s2.as_ref(), 0..P::K);
         s1.as_mut().zeroize();
         s2.as_mut().zeroize();
         t0.as_mut().zeroize();
@@ -564,7 +578,12 @@ impl<P: ParameterSet> VerifyingKey<P> {
             // The public key hash is computed alongside the matrix.
             None => {
                 let rho = bytes[..32].try_into().unwrap();
-                sample::expand_a::<P>(vk.matrix.as_mut(), rho, Some((bytes, &mut vk.tr)));
+                let hashed = sample::Hashed {
+                    message: vk.bytes.as_mut(),
+                    digest: &mut vk.tr,
+                    complete: &mut |_, bytes| bytes.len(),
+                };
+                sample::expand_a::<P>(vk.matrix.as_mut(), rho, Some(hashed));
             }
         }
     }

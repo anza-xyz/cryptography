@@ -34,46 +34,67 @@ use crate::aarch64::reject_uniform;
 #[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
 use reject_uniform_scalar as reject_uniform;
 
-/// `ExpandA` (Algorithm 32): the matrix in row-major order, already in the transform domain.
+/// A SHAKE256 hash computed alongside `ExpandA`.
 ///
-/// With `hashed = (message, digest)`, also sets `digest` to the SHAKE256 of `message`. Hashing it
-/// here is cheaper than doing it separately: the hash cannot be batched, but each of its
-/// permutations can share a Keccak call with those of the matrix.
-pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], hashed: Option<(&[u8], &mut [u8])>) {
-    let (mut message, digest) = hashed.unzip();
-    let mut hash = message.map(|_| Sponge::shake256());
+/// Hashing there is cheaper than doing it separately: the hash cannot be batched, but each of
+/// its permutations can share a Keccak call with those of the matrix. The message may depend on
+/// the matrix, as the public key does during key generation, if it can be completed in step
+/// with it.
+pub struct Hashed<'a> {
+    pub message: &'a mut [u8],
+    /// Set to the SHAKE256 of `message`.
+    pub digest: &'a mut [u8],
+    /// Called with the entries of the matrix that are complete, a growing prefix of it and at the
+    /// end all of it, and with `message`: completes what it can of the message and returns the
+    /// length of the part that is final. That must be all of it once the matrix is complete.
+    pub complete: &'a mut dyn FnMut(&[Poly], &mut [u8]) -> usize,
+}
+
+/// `ExpandA` (Algorithm 32): the matrix in row-major order, already in the transform domain.
+pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], mut hashed: Option<Hashed<'_>>) {
+    let mut hash = Sponge::shake256();
+    // How much of the message the hash has absorbed, and how much of it is final.
+    let (mut absorbed, mut ready) = (0, 0);
     let mut seeds = [[0u8; 34]; BATCH];
-    for (chunk_index, chunk) in matrix.chunks_mut(BATCH).enumerate() {
-        let n = chunk.len();
+    for start in (0..matrix.len()).step_by(BATCH) {
+        if let Some(hashed) = &mut hashed {
+            ready = (hashed.complete)(&matrix[..start], hashed.message);
+        }
+        let chunk = &mut matrix[start..];
+        let n = chunk.len().min(BATCH);
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
-            let index = chunk_index * BATCH + i;
             seed[..32].copy_from_slice(rho);
-            seed[32] = (index % P::L) as u8;
-            seed[33] = (index / P::L) as u8;
+            seed[32] = ((start + i) % P::L) as u8;
+            seed[33] = ((start + i) / P::L) as u8;
         }
         let mut xof = SpongeBatch::<BATCH>::shake128(&seeds.each_ref().map(|s| &s[..])[..n]);
         // A block holds 56 candidates, each accepted with probability 0.999: five blocks are
         // almost always enough.
         let mut counts = [0; BATCH];
         while counts[..n].iter().any(|&c| c < N) {
-            // The hash absorbs one block per call, and is padded once the message has run out.
-            if let (Some(hash), Some(message)) = (&mut hash, &mut message) {
-                let (block, rest) = message.split_at(message.len().min(RATE_SHAKE256));
-                hash.update(block);
-                if block.len() < RATE_SHAKE256 {
+            // The hash absorbs at most one block per call, to be permuted in that call.
+            if let Some(hashed) = &hashed {
+                let rest = &hashed.message[absorbed..ready];
+                if rest.len() >= RATE_SHAKE256 {
+                    hash.update(&rest[..RATE_SHAKE256]);
+                    absorbed += RATE_SHAKE256;
+                } else if ready == hashed.message.len() {
+                    hash.update(rest);
                     hash.pad();
+                    absorbed = ready;
                 }
-                *message = rest;
             }
-            xof.squeeze_block_with(hash.as_mut(), |i, block| {
+            xof.squeeze_block_with(Some(&mut hash), |i, block| {
                 counts[i] = reject_uniform(&mut chunk[i].0, counts[i], block);
             });
         }
     }
-    if let (Some(mut hash), Some(message), Some(digest)) = (hash, message, digest) {
-        // Whatever the matrix left over; nothing for the public keys of the standard.
-        hash.update(message);
-        hash.squeeze(digest);
+    if let Some(hashed) = hashed {
+        // Whatever could not be absorbed alongside the matrix.
+        ready = (hashed.complete)(matrix, hashed.message);
+        debug_assert_eq!(ready, hashed.message.len());
+        hash.update(&hashed.message[absorbed..]);
+        hash.squeeze(hashed.digest);
     }
 }
 
