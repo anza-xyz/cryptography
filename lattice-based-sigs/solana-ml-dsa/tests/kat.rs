@@ -108,6 +108,9 @@ fn keygen() {
                 let (sk, vk_bytes) = SigningKey::<P>::generate(&seed);
                 assert_eq!(vk_bytes.as_slice(), hx(&want, "pk"), "tcId {}", test["tcId"]);
                 assert_eq!(sk.to_bytes().as_slice(), hx(&want, "sk"), "tcId {}", test["tcId"]);
+                let (sk_bytes, vk_bytes) = SigningKey::<P>::generate_encoded(&seed);
+                assert_eq!(vk_bytes.as_slice(), hx(&want, "pk"));
+                assert_eq!(sk_bytes.as_slice(), hx(&want, "sk"));
                 // Decoding and re-deriving give the same keys.
                 let sk = SigningKey::<P>::from_bytes(&sk.to_bytes()).unwrap();
                 assert_eq!(sk.to_bytes().as_slice(), hx(&want, "sk"));

@@ -195,12 +195,25 @@ impl<P: ParameterSet> SigningKey<P> {
     #[inline(always)]
     pub fn generate(seed: &[u8; SEED_LEN]) -> (Self, P::VerifyingKeyBytes) {
         let mut pair = (Self::zeroed(), P::VerifyingKeyBytes::zeroed());
-        pair.0.fill_from_seed(&mut pair.1, seed);
+        pair.0.fill_from_seed(&mut pair.1, seed, true);
         pair
     }
 
+    /// `ML-DSA.KeyGen_internal` (Algorithm 6) for a key pair that is to be stored, not used: the
+    /// encodings of the private and the public key determined by the seed `xi`.
+    ///
+    /// Faster than [`generate`](Self::generate), which also prepares the private key for signing.
+    pub fn generate_encoded(seed: &[u8; SEED_LEN]) -> (P::SigningKeyBytes, P::VerifyingKeyBytes) {
+        let mut key = Self::zeroed();
+        let mut vk_bytes = P::VerifyingKeyBytes::zeroed();
+        key.fill_from_seed(&mut vk_bytes, seed, false);
+        (key.bytes, vk_bytes)
+    }
+
+    /// Fills in the key of `seed`. With `usable` false only the encoding is complete: `s2` and
+    /// `t0` are left outside the transform domain, and the key must not sign.
     #[inline(never)]
-    fn fill_from_seed(&mut self, vk_bytes: &mut P::VerifyingKeyBytes, seed: &[u8; SEED_LEN]) {
+    fn fill_from_seed(&mut self, vk_bytes: &mut P::VerifyingKeyBytes, seed: &[u8; SEED_LEN], usable: bool) {
         let _dit = dit::Guard::new();
         let sk = self;
 
@@ -227,8 +240,10 @@ impl<P: ParameterSet> SigningKey<P> {
         for (poly, out) in sk.t0.as_ref().iter().zip(sk_bytes[Self::T0_AT..].chunks_exact_mut(packed_len(D))) {
             encode::pack_t0(out, poly);
         }
-        for_each(sk.s2.as_mut(), ntt::forward);
-        for_each(sk.t0.as_mut(), ntt::forward);
+        if usable {
+            for_each(sk.s2.as_mut(), ntt::forward);
+            for_each(sk.t0.as_mut(), ntt::forward);
+        }
     }
 
     /// Computes `t = A s1 + s2` from `s1` in the transform domain and `s2` outside it, and splits
