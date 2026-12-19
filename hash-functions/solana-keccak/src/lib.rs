@@ -55,6 +55,17 @@ pub fn permute_batch(states: &mut [State]) {
     states.iter_mut().for_each(portable::keccak_f1600);
 }
 
+/// Permutes every state in `states` and `rider`, which need not lie next to them.
+fn permute_batch_and(states: &mut [State], rider: &mut State) {
+    #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
+    if aarch64::available() {
+        // SAFETY: the SHA-3 extension is available.
+        return unsafe { aarch64::permute_batch_and(states, rider) };
+    }
+    permute_batch(states);
+    permute(rider);
+}
+
 #[inline(always)]
 fn xor_byte(state: &mut State, i: usize, b: u8) {
     state[i / 8] ^= (b as u64) << (8 * (i % 8));
@@ -96,14 +107,39 @@ fn read_bytes(state: &State, mut pos: usize, mut out: &mut [u8]) {
     }
 }
 
+/// The first `rate` bytes of the state, which are the block a sponge outputs, passed to `f`.
+#[inline(always)]
+fn with_block<R>(state: &State, rate: usize, f: impl FnOnce(&[u8]) -> R) -> R {
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: a state is 200 initialized bytes, and on a little-endian target they are the
+        // lanes in output order.
+        let bytes = unsafe { core::slice::from_raw_parts(state.as_ptr().cast::<u8>(), 200) };
+        f(&bytes[..rate])
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        let mut block = [0u8; 200];
+        read_bytes(state, 0, &mut block[..rate]);
+        let result = f(&block[..rate]);
+        block.zeroize();
+        result
+    }
+}
+
 /// Streaming sponge with a fixed rate and domain-separation suffix.
 ///
 /// Absorb with [`update`](Self::update), then squeeze any number of times with
 /// [`squeeze`](Self::squeeze). The state is wiped on drop because it may hold secret input.
+///
+/// The permutation is applied as late as possible: a sponge that has absorbed a whole block, or
+/// been padded, or had a whole block squeezed out, permutes when it is next used. Until then
+/// [`SpongeBatch::squeeze_block_with`] can do it more cheaply, together with its own.
 #[derive(Clone)]
 pub struct Sponge {
     state: State,
     rate: usize,
+    /// Position in the current block; `rate` if the permutation is due.
     pos: usize,
     suffix: u8,
     squeezing: bool,
@@ -137,30 +173,38 @@ impl Sponge {
     pub fn update(&mut self, mut data: &[u8]) {
         debug_assert!(!self.squeezing, "update after squeeze");
         while !data.is_empty() {
+            self.permute_if_due();
             let take = data.len().min(self.rate - self.pos);
             xor_bytes(&mut self.state, self.pos, &data[..take]);
             self.pos += take;
             data = &data[take..];
-            if self.pos == self.rate {
-                permute(&mut self.state);
-                self.pos = 0;
-            }
         }
     }
 
-    /// Squeezes the next `out.len()` bytes; the first call pads the input.
-    pub fn squeeze(&mut self, mut out: &mut [u8]) {
+    fn permute_if_due(&mut self) {
+        if self.pos == self.rate {
+            permute(&mut self.state);
+            self.pos = 0;
+        }
+    }
+
+    /// Pads the input, which ends absorbing. [`squeeze`](Self::squeeze) does this itself; calling
+    /// it earlier, any number of times, only makes the permutation due earlier.
+    pub fn pad(&mut self) {
         if !self.squeezing {
+            self.permute_if_due();
             xor_byte(&mut self.state, self.pos, self.suffix);
             xor_byte(&mut self.state, self.rate - 1, 0x80);
             self.pos = self.rate;
             self.squeezing = true;
         }
+    }
+
+    /// Squeezes the next `out.len()` bytes; the first call pads the input.
+    pub fn squeeze(&mut self, mut out: &mut [u8]) {
+        self.pad();
         while !out.is_empty() {
-            if self.pos == self.rate {
-                permute(&mut self.state);
-                self.pos = 0;
-            }
+            self.permute_if_due();
             let take = out.len().min(self.rate - self.pos);
             let (head, rest) = out.split_at_mut(take);
             read_bytes(&self.state, self.pos, head);
@@ -245,6 +289,26 @@ impl<const N: usize> SpongeBatch<N> {
             }
         }
     }
+
+    /// Squeezes the next block of every sponge and passes each to `f` with the index of its
+    /// sponge, without copying it out of the state.
+    ///
+    /// If the permutation of `rider` is due, it is done here as well, alongside the others: on
+    /// AArch64 that costs a quarter of doing it alone. This is how to speed up a hash that cannot
+    /// be batched itself, by feeding it one block before each call.
+    pub fn squeeze_block_with(&mut self, rider: Option<&mut Sponge>, mut f: impl FnMut(usize, &[u8])) {
+        let states = &mut self.states[..self.len];
+        match rider {
+            Some(rider) if rider.pos == rider.rate => {
+                permute_batch_and(states, &mut rider.state);
+                rider.pos = 0;
+            }
+            _ => permute_batch(states),
+        }
+        for (i, state) in states.iter().enumerate() {
+            with_block(state, self.rate, |block| f(i, block));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -297,6 +361,46 @@ mod tests {
         }
     }
 
+    /// A sponge whose permutations are done by a batch gives the same output as one left alone,
+    /// whether the batch does all of them, some or none.
+    #[test]
+    fn rider_matches_single() {
+        for len in [0, 1, 135, 136, 137, 272, 500, 1312] {
+            let input: Vec<u8> = (0..len).map(|i| (i * 29 + 5) as u8).collect();
+            let mut want = [0u8; 300];
+            let mut single = Sponge::shake256();
+            single.update(&input);
+            single.squeeze(&mut want);
+            for (hosts, rounds) in [(8, 12), (6, 12), (2, 12), (1, 12), (0, 12), (8, 2), (8, 0)] {
+                let seeds: [&[u8]; 8] = [b"host"; 8];
+                let mut batch = SpongeBatch::<8>::shake128(&seeds[..hosts]);
+                let mut alone = batch.clone();
+                let mut rider = Sponge::shake256();
+                let mut rest = input.as_slice();
+                for _ in 0..rounds {
+                    let take = rest.len().min(RATE_SHAKE256);
+                    if take > 0 {
+                        rider.update(&rest[..take]);
+                        rest = &rest[take..];
+                    }
+                    if take < RATE_SHAKE256 {
+                        rider.pad();
+                    }
+                    // The hosts are not disturbed.
+                    let mut blocks = Vec::new();
+                    batch.squeeze_block_with(Some(&mut rider), |_, block| blocks.push(block.to_vec()));
+                    let mut expected = Vec::new();
+                    alone.squeeze_block_with(None, |_, block| expected.push(block.to_vec()));
+                    assert_eq!(blocks, expected);
+                }
+                rider.update(rest);
+                let mut got = [0u8; 300];
+                got.chunks_mut(77).for_each(|c| rider.squeeze(c));
+                assert_eq!(got, want, "len {len}, {hosts} hosts, {rounds} rounds");
+            }
+        }
+    }
+
     #[test]
     fn batch_sponge_matches_single() {
         for len in [0, 1, 34, 66, 135, 136, 137, 167, 168, 169, 400] {
@@ -308,7 +412,10 @@ mod tests {
                     if shake128 { SpongeBatch::<5>::shake128(refs) } else { SpongeBatch::<5>::shake256(refs) };
                 let n = 3 * batch.rate();
                 let mut got = [[0u8; 3 * 168]; 5];
-                batch.squeeze_blocks(&mut got.each_mut().map(|g| &mut g[..n])[..used]);
+                // One block handed out in place, the other two copied.
+                let rate = batch.rate();
+                batch.squeeze_block_with(None, |k, block| got[k][..rate].copy_from_slice(block));
+                batch.squeeze_blocks(&mut got.each_mut().map(|g| &mut g[rate..n])[..used]);
                 for (k, input) in inputs[..used].iter().enumerate() {
                     let mut single = if shake128 { Sponge::shake128() } else { Sponge::shake256() };
                     single.update(input);
