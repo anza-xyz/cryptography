@@ -799,6 +799,7 @@ dependencies = [
 name = "solana-ml-dsa"
 version = "0.1.0"
 dependencies = [
+ "cpufeatures",
  "solana-keccak",
  "zeroize",
 ]

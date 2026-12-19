@@ -29,6 +29,10 @@
 //! attempts, which rejection test failed and on which polynomial, the rejected challenges, and the
 //! number of rejected samples while expanding the secret vectors. Verification handles public data only.
 //!
+//! On AArch64 these operations also set the CPU's data-independent timing mode (`PSTATE.DIT`) while
+//! they run, because without it Apple silicon executes even branch-free code in data-dependent time.
+//! Dropping a [`SigningKey`] wipes it outside that mode; the wipe only writes zeros.
+//!
 //! [FIPS 204]: https://doi.org/10.6028/NIST.FIPS.204
 
 #![no_std]
@@ -38,6 +42,7 @@
 #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
 mod aarch64;
 mod ct;
+mod dit;
 mod encode;
 mod field;
 #[cfg(test)]
@@ -182,6 +187,7 @@ impl<P: ParameterSet> SigningKey<P> {
 
     /// `ML-DSA.KeyGen_internal` (Algorithm 6): the key pair determined by the seed `xi`.
     pub fn generate(seed: &[u8; SEED_LEN]) -> (Self, VerifyingKey<P>) {
+        let _dit = dit::Guard::new();
         // Both keys are filled in place: they are tens of kilobytes, too large to move around.
         let mut pair = (Self::zeroed(), VerifyingKey::<P>::zeroed());
         let (sk, vk) = (&mut pair.0, &mut pair.1);
@@ -230,6 +236,7 @@ impl<P: ParameterSet> SigningKey<P> {
     /// Fails if a coefficient of `s1` or `s2` is outside `[-ETA, ETA]`. The public key hash inside
     /// the encoding is taken as is, as the standard specifies.
     pub fn from_bytes(bytes: &P::SigningKeyBytes) -> Result<Self, Error> {
+        let _dit = dit::Guard::new();
         let mut key = Self::zeroed();
         key.bytes = *bytes;
         let bytes = bytes.as_ref();
@@ -284,6 +291,7 @@ impl<P: ParameterSet> SigningKey<P> {
     }
 
     fn sign_parts(&self, message: &[&[u8]], rnd: &[u8; RND_LEN]) -> P::Signature {
+        let _dit = dit::Guard::new();
         let bytes = self.bytes.as_ref();
         let mu = message_representative(&bytes[64..Self::S1_AT], message);
         let mut rho_second = [0u8; 64];
@@ -390,6 +398,7 @@ impl<P: ParameterSet> SigningKey<P> {
 
     /// The matching public key, recomputed from the private key.
     pub fn verifying_key(&self) -> VerifyingKey<P> {
+        let _dit = dit::Guard::new();
         let bytes = self.bytes.as_ref();
         let mut vk = VerifyingKey::<P>::zeroed();
         vk.matrix.as_mut().copy_from_slice(self.matrix.as_ref());

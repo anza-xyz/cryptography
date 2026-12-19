@@ -19,6 +19,9 @@ ct-testing = []
 solana-keccak = { workspace = true }
 zeroize = { workspace = true }
 
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+cpufeatures = { workspace = true }
+
 [dev-dependencies]
 hex = { workspace = true }
 serde_json = "1"

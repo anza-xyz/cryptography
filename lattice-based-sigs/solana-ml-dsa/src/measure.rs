@@ -4,7 +4,8 @@
 //!   compared when choosing one (`cargo test --release -- --ignored --nocapture micro`);
 //! * `dudect`: a statistical check that the secret-dependent building blocks and signing as a
 //!   whole take the same time for a fixed input as for random ones
-//!   (`cargo test --release -- --ignored --nocapture dudect`).
+//!   (`cargo test --release -- --ignored --nocapture dudect`). This is the test that showed the
+//!   need for [`crate::dit`]: without it, the key decoding lines fail on Apple silicon.
 
 extern crate std;
 
@@ -155,6 +156,8 @@ fn dudect_building_blocks() {
     /// test; the margin covers the eleven tests run here and an ordinary desktop's noise.
     const THRESHOLD: f64 = 10.0;
 
+    // The building blocks run in data-independent timing mode, as they do inside the library.
+    let _dit = crate::dit::Guard::new();
     let mut results: Vec<(&str, f64)> = Vec::new();
     let mut check = |name: &'static str, t: f64| {
         println!("{name:>36}: t = {t:7.2}");
