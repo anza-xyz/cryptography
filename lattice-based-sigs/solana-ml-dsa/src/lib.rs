@@ -211,7 +211,7 @@ impl<P: ParameterSet> SigningKey<P> {
         sk_bytes[..32].copy_from_slice(&rho);
         sk_bytes[32..64].copy_from_slice(&expanded[96..]);
 
-        sample::expand_a::<P>(sk.matrix.as_mut(), &rho);
+        sample::expand_a::<P>(sk.matrix.as_mut(), &rho, None);
         let rho_prime: &[u8; 64] = expanded[32..96].try_into().unwrap();
         sample::expand_s::<P>(sk.s1.as_mut(), rho_prime, 0);
         sample::expand_s::<P>(sk.s2.as_mut(), rho_prime, P::L);
@@ -290,7 +290,7 @@ impl<P: ParameterSet> SigningKey<P> {
         for (poly, input) in key.t0.as_mut().iter_mut().zip(bytes[Self::T0_AT..].chunks_exact(packed_len(D))) {
             encode::unpack_t0(poly, input);
         }
-        sample::expand_a::<P>(key.matrix.as_mut(), bytes[..32].try_into().unwrap());
+        sample::expand_a::<P>(key.matrix.as_mut(), bytes[..32].try_into().unwrap(), None);
         for_each(key.s1.as_mut(), ntt::forward);
         for_each(key.s2.as_mut(), ntt::forward);
         for_each(key.t0.as_mut(), ntt::forward);
@@ -510,10 +510,16 @@ impl<P: ParameterSet> VerifyingKey<P> {
             ntt::forward(poly);
         }
         match matrix {
-            Some(matrix) => vk.matrix.as_mut().copy_from_slice(matrix),
-            None => sample::expand_a::<P>(vk.matrix.as_mut(), bytes[..32].try_into().unwrap()),
+            Some(matrix) => {
+                vk.matrix.as_mut().copy_from_slice(matrix);
+                vk.tr = public_key_hash(bytes);
+            }
+            // The public key hash is computed alongside the matrix.
+            None => {
+                let rho = bytes[..32].try_into().unwrap();
+                sample::expand_a::<P>(vk.matrix.as_mut(), rho, Some((bytes, &mut vk.tr)));
+            }
         }
-        vk.tr = public_key_hash(bytes);
     }
 
     /// Decodes a public key (`pkDecode`, Algorithm 23) and expands it. Every byte string of the

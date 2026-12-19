@@ -37,7 +37,7 @@ fn time(name: &str, mut f: impl FnMut()) {
 #[ignore = "prints timings"]
 fn micro() {
     let mut matrix = <P as ParameterSet>::Matrix::zeroed();
-    time("expand_a 44 (16 polys)", || sample::expand_a::<P>(matrix.as_mut(), &[1; 32]));
+    time("expand_a 44 (16 polys)", || sample::expand_a::<P>(matrix.as_mut(), &[1; 32], None));
     let matrix = matrix.as_ref();
     let mut y = <P as ParameterSet>::VecL::zeroed();
     time("expand_mask 44 (4 polys)", || sample::expand_mask::<P>(y.as_mut(), &[1; 64], 0));

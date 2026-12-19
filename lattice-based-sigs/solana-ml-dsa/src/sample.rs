@@ -7,7 +7,7 @@ use {
         params::ParameterSet,
         poly::{Poly, N},
     },
-    solana_keccak::{Sponge, SpongeBatch, RATE_SHAKE128, RATE_SHAKE256},
+    solana_keccak::{Sponge, SpongeBatch, RATE_SHAKE256},
     zeroize::Zeroize,
 };
 
@@ -35,11 +35,14 @@ use crate::aarch64::reject_uniform;
 use reject_uniform_scalar as reject_uniform;
 
 /// `ExpandA` (Algorithm 32): the matrix in row-major order, already in the transform domain.
-pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32]) {
-    // 280 candidates, each accepted with probability 0.999: one more block is almost never needed.
-    const FIRST: usize = 5 * RATE_SHAKE128;
+///
+/// With `hashed = (message, digest)`, also sets `digest` to the SHAKE256 of `message`. Hashing it
+/// here is cheaper than doing it separately: the hash cannot be batched, but each of its
+/// permutations can share a Keccak call with those of the matrix.
+pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32], hashed: Option<(&[u8], &mut [u8])>) {
+    let (mut message, digest) = hashed.unzip();
+    let mut hash = message.map(|_| Sponge::shake256());
     let mut seeds = [[0u8; 34]; BATCH];
-    let mut bufs = [[0u8; FIRST]; BATCH];
     for (chunk_index, chunk) in matrix.chunks_mut(BATCH).enumerate() {
         let n = chunk.len();
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
@@ -49,15 +52,32 @@ pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32]) {
             seed[33] = (index / P::L) as u8;
         }
         let mut xof = SpongeBatch::<BATCH>::shake128(&seeds.each_ref().map(|s| &s[..])[..n]);
+        // A block holds 56 candidates, each accepted with probability 0.999: five blocks are
+        // almost always enough.
         let mut counts = [0; BATCH];
-        let mut len = FIRST;
         while counts[..n].iter().any(|&c| c < N) {
-            xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..len])[..n]);
-            for ((poly, count), buf) in chunk.iter_mut().zip(&mut counts).zip(&bufs) {
-                *count = reject_uniform(&mut poly.0, *count, &buf[..len]);
+            // The hash absorbs one block per call, and is padded once the message has run out.
+            if let (Some(hash), Some(message)) = (&mut hash, &mut message) {
+                let (block, rest) = message.split_at(message.len().min(RATE_SHAKE256));
+                if !block.is_empty() {
+                    hash.update(block);
+                }
+                if block.len() < RATE_SHAKE256 {
+                    hash.pad();
+                }
+                *message = rest;
             }
-            len = RATE_SHAKE128;
+            xof.squeeze_block_with(hash.as_mut(), |i, block| {
+                counts[i] = reject_uniform(&mut chunk[i].0, counts[i], block);
+            });
         }
+    }
+    if let (Some(mut hash), Some(message), Some(digest)) = (hash, message, digest) {
+        // Whatever the matrix left over; nothing for the public keys of the standard.
+        if !message.is_empty() {
+            hash.update(message);
+        }
+        hash.squeeze(digest);
     }
 }
 
@@ -89,9 +109,7 @@ fn reject_bounded(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) ->
 /// The rejection loop reveals how many half-bytes were rejected, as in every implementation of
 /// the standard, but nothing about the accepted coefficients.
 pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: usize) {
-    const FIRST: usize = 2 * RATE_SHAKE256;
     let mut seeds = [[0u8; 66]; BATCH];
-    let mut bufs = [[0u8; FIRST]; BATCH];
     for (chunk_index, chunk) in s.chunks_mut(BATCH).enumerate() {
         let n = chunk.len();
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
@@ -100,17 +118,13 @@ pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: us
         }
         let mut xof = SpongeBatch::<BATCH>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
         let mut counts = [0; BATCH];
-        let mut len = FIRST;
         while counts[..n].iter().any(|&c| c < N) {
-            xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..len])[..n]);
-            for ((poly, count), buf) in chunk.iter_mut().zip(&mut counts).zip(&bufs) {
-                *count = reject_bounded(&mut poly.0, *count, &buf[..len], P::ETA);
-            }
-            len = RATE_SHAKE256;
+            xof.squeeze_block_with(None, |i, block| {
+                counts[i] = reject_bounded(&mut chunk[i].0, counts[i], block, P::ETA);
+            });
         }
     }
     seeds.as_flattened_mut().zeroize();
-    bufs.as_flattened_mut().zeroize();
 }
 
 /// `ExpandMask` (Algorithm 34): `y[r]` is derived from `rho_second` and the counter `kappa + r`.
