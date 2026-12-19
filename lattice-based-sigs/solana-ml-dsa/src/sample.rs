@@ -6,6 +6,7 @@ use {
         field::Q,
         params::ParameterSet,
         poly::{Poly, N},
+        sparse::{self, Offsets},
     },
     solana_keccak::{Sponge, SpongeBatch, RATE_SHAKE256},
     zeroize::Zeroize,
@@ -189,6 +190,7 @@ pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], bytes: &mut MaskBytes, rho_s
 
 /// `SampleInBall` (Algorithm 29): a polynomial with `TAU` coefficients in `{-1, 1}` and the rest
 /// zero. Not constant time: the challenge is public.
+#[cfg(test)]
 pub fn sample_in_ball<P: ParameterSet>(c: &mut Poly, c_tilde: &[u8]) {
     sample_in_ball_from::<P>(c, challenge_sponge(c_tilde));
 }
@@ -203,12 +205,46 @@ pub fn challenge_sponge(c_tilde: &[u8]) -> Sponge {
 
 /// [`sample_in_ball`] from the sponge of the challenge, for a caller that has that sponge's first
 /// permutation done together with another one.
-pub fn sample_in_ball_from<P: ParameterSet>(c: &mut Poly, mut xof: Sponge) {
+pub fn sample_in_ball_from<P: ParameterSet>(c: &mut Poly, xof: Sponge) {
+    *c = Poly::ZERO;
+    ball_steps::<P>(xof, |i, j, negative| {
+        c.0[i] = c.0[j];
+        c.0[j] = 1 - 2 * negative as i32;
+    });
+}
+
+/// [`sample_in_ball`] in the form the sparse products take: sets the first `TAU` entries of
+/// `offsets` to the table offsets of the nonzero coefficients of the challenge.
+pub fn sample_in_ball_offsets<P: ParameterSet>(offsets: &mut Offsets, c_tilde: &[u8]) {
+    // Instead of shuffling 256 coefficients, follow the nonzero ones: where each is, and which
+    // one is at each index. Indices without one point at a spare entry, so that no step has to
+    // ask whether the coefficient it moves is zero.
+    const SPARE: u8 = 63;
+    let mut at = [SPARE; N];
+    let mut index = [0u8; 64];
+    let mut negative = [false; 64];
+    let mut count = 0;
+    ball_steps::<P>(challenge_sponge(c_tilde), |i, j, sign| {
+        let moved = at[j];
+        index[moved as usize] = i as u8;
+        at[i] = moved;
+        index[count] = j as u8;
+        negative[count] = sign;
+        at[j] = count as u8;
+        count += 1;
+    });
+    for ((offset, &index), &negative) in offsets.iter_mut().zip(&index).zip(&negative).take(P::TAU) {
+        *offset = sparse::offset(index as usize, negative);
+    }
+}
+
+/// The steps of `SampleInBall`: calls `step(i, j, negative)` for each of its `TAU` iterations,
+/// which is to move coefficient `j` to `i` and set coefficient `j` to -1 or 1.
+fn ball_steps<P: ParameterSet>(mut xof: Sponge, mut step: impl FnMut(usize, usize, bool)) {
     let mut buf = [0u8; RATE_SHAKE256];
     xof.squeeze(&mut buf);
     let mut signs = u64::from_le_bytes(buf[..8].try_into().unwrap());
     let mut pos = 8;
-    *c = Poly::ZERO;
     for i in N - P::TAU..N {
         let j = loop {
             if pos == buf.len() {
@@ -221,8 +257,7 @@ pub fn sample_in_ball_from<P: ParameterSet>(c: &mut Poly, mut xof: Sponge) {
                 break byte;
             }
         };
-        c.0[i] = c.0[j];
-        c.0[j] = 1 - 2 * (signs & 1) as i32;
+        step(i, j, signs & 1 == 1);
         signs >>= 1;
     }
 }

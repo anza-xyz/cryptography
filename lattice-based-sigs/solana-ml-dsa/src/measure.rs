@@ -83,7 +83,7 @@ fn micro() {
     time("unpack_t1", || encode::unpack_t1(&mut low, black_box(&buf[..320])));
     time("sample_in_ball", || sample::sample_in_ball::<P>(&mut low, &[3; 32]));
     let mut offsets = [0; 64];
-    time("challenge offsets", || crate::sparse::offsets(&mut offsets, black_box(&low)));
+    time("sample_in_ball_offsets", || sample::sample_in_ball_offsets::<P>(&mut offsets, &[3; 32]));
     let mut table = crate::sparse::Table::default();
     time("secret table", || table.set::<P>(black_box(&low)));
     time("challenge product", || crate::sparse::mul::<P>(&mut out, black_box(&table), black_box(&offsets[..P::TAU])));
@@ -192,10 +192,8 @@ fn dudect_building_blocks() {
     check(
         "challenge product, zero vs random",
         dudect(SAMPLES, polys(Poly::ZERO, P::ETA), |batch| {
-            let mut c = Poly::ZERO;
-            sample::sample_in_ball::<P>(&mut c, &[5; 32]);
             let mut offsets = [0; 64];
-            crate::sparse::offsets(&mut offsets, &c);
+            sample::sample_in_ball_offsets::<P>(&mut offsets, &[5; 32]);
             let (mut table, mut out) = (crate::sparse::Table::default(), Poly::ZERO);
             for secret in batch.iter() {
                 table.set::<P>(secret);

@@ -56,19 +56,24 @@ impl<const LEN: usize> TableArray for [Table; LEN] {
     }
 }
 
-/// Room for the table offsets of a challenge: `TAU` is at most 60, and [`offsets`] writes one
-/// entry past the last.
+/// Room for the table offsets of the nonzero coefficients of a challenge: `TAU` is at most 60.
 pub type Offsets = [u16; 64];
 
-/// Writes the table offset of each nonzero coefficient of the challenge `c` to the start of
-/// `offsets`: `TAU` of them.
-pub fn offsets(offsets: &mut Offsets, c: &Poly) {
-    let mut len = 0;
-    for (i, &coeff) in c.0.iter().enumerate() {
-        // N - i for a coefficient 1 and 2 N - i for a coefficient -1. For a zero coefficient
-        // the entry is overwritten by the next one.
-        offsets[len] = (3 * N as i32 / 2 - i as i32 - N as i32 / 2 * coeff) as u16;
-        len += (coeff & 1) as usize;
+/// The table offset for a challenge coefficient of 1, or -1 if `negative`, at `index`.
+pub fn offset(index: usize, negative: bool) -> u16 {
+    ((1 + negative as usize) * N - index) as u16
+}
+
+/// Sets `c` to the challenge whose nonzero coefficients have the table offsets `offsets`.
+pub fn challenge(c: &mut Poly, offsets: &[u16]) {
+    *c = Poly::ZERO;
+    for &offset in offsets {
+        let offset = offset as usize;
+        if offset <= N {
+            c.0[N - offset] = 1;
+        } else {
+            c.0[2 * N - offset] = -1;
+        }
     }
 }
 
@@ -114,7 +119,10 @@ mod tests {
             let mut c = Poly::ZERO;
             sample::sample_in_ball::<P>(&mut c, &[seed; 32]);
             let mut offsets = [0; 64];
-            super::offsets(&mut offsets, &c);
+            sample::sample_in_ball_offsets::<P>(&mut offsets, &[seed; 32]);
+            let mut expanded = Poly::ZERO;
+            challenge(&mut expanded, &offsets[..P::TAU]);
+            assert_eq!(expanded.0, c.0);
             let mut table = Table::default();
             table.set::<P>(&secret[1]);
             let mut product = Poly::ZERO;

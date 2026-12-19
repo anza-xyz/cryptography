@@ -418,8 +418,7 @@ impl<P: ParameterSet> SigningKey<P> {
         // The challenge is public if the attempt succeeds, and a rejected one reveals nothing
         // useful: it is a hash of values that are discarded.
         ct::declassify(c_tilde);
-        sample::sample_in_ball::<P>(c, c_tilde);
-        sparse::offsets(offsets, c);
+        sample::sample_in_ball_offsets::<P>(offsets, c_tilde);
         let offsets = &offsets[..P::TAU];
 
         // r0 = low bits of w - c s2, rejected as soon as one polynomial is out of range. Which
@@ -445,6 +444,7 @@ impl<P: ParameterSet> SigningKey<P> {
 
         // The hint lets the verifier recover w1 without t0. Only this product is worth a
         // transform of the challenge: t0 is not small.
+        sparse::challenge(c, offsets);
         ntt::forward(c);
         let mut ones = 0;
         for ((low, high), t0) in w0.iter_mut().zip(w1.iter()).zip(self.t0.as_ref()) {
