@@ -22,6 +22,7 @@ pub const ZETAS: [i32; N] = {
     z
 };
 
+#[cfg_attr(all(target_arch = "aarch64", not(feature = "portable"), not(test)), allow(dead_code))]
 pub mod portable {
     use {
         super::*,
@@ -93,6 +94,9 @@ pub mod portable {
     }
 }
 
+#[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
+use crate::aarch64 as backend;
+#[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
 use portable as backend;
 
 /// In-place forward transform. Input coefficients must be below `Q` in absolute value; output
