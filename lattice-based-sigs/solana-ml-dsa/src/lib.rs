@@ -366,7 +366,7 @@ impl<P: ParameterSet> SigningKey<P> {
         rho_second: &[u8; 64],
         kappa: u16,
     ) -> bool {
-        let SignScratch { y, z, w0, w1, c } = scratch;
+        let SignScratch { y, z, w0, w1, c, t } = scratch;
         let (y, z, w0, w1) = (y.as_mut(), z.as_mut(), w0.as_mut(), w1.as_mut());
 
         // w = A y, split into high bits w1 and low bits w0.
@@ -393,28 +393,27 @@ impl<P: ParameterSet> SigningKey<P> {
         sample::sample_in_ball::<P>(c, c_tilde);
         ntt::forward(c);
 
-        // z = y + c s1, rejected as soon as one polynomial is out of range. Which polynomial that
-        // is may be revealed: every coefficient of a rejected z is out of range with the same
-        // probability whatever the key.
-        for ((z, y), s1) in z.iter_mut().zip(y.iter()).zip(self.s1.as_ref()) {
-            ntt::dot(z, core::slice::from_ref(c), core::slice::from_ref(s1));
-            ntt::inverse_to_montgomery(z);
-            poly::add_assign(z, y);
-            poly::reduce(z);
-            if rejected(poly::exceeds(z, P::GAMMA1 - P::BETA)) {
-                return false;
-            }
-        }
-
-        // r0 = low bits of w - c s2, with the same early rejection. `y` is free from here on and
-        // serves as scratch space.
-        let t = &mut y[0];
+        // r0 = low bits of w - c s2, rejected as soon as one polynomial is out of range. Which
+        // polynomial that is may be revealed: every coefficient of a rejected one is out of range
+        // with the same probability whatever the key. This test comes first because it fails
+        // more often than the next one, at the same cost.
         for (low, s2) in w0.iter_mut().zip(self.s2.as_ref()) {
             ntt::dot(t, core::slice::from_ref(c), core::slice::from_ref(s2));
             ntt::inverse_to_montgomery(t);
             poly::sub_assign(low, t);
             poly::reduce(low);
             if rejected(poly::exceeds(low, P::GAMMA2 - P::BETA)) {
+                return false;
+            }
+        }
+
+        // z = y + c s1, with the same early rejection.
+        for ((z, y), s1) in z.iter_mut().zip(y.iter()).zip(self.s1.as_ref()) {
+            ntt::dot(z, core::slice::from_ref(c), core::slice::from_ref(s1));
+            ntt::inverse_to_montgomery(z);
+            poly::add_assign(z, y);
+            poly::reduce(z);
+            if rejected(poly::exceeds(z, P::GAMMA1 - P::BETA)) {
                 return false;
             }
         }
@@ -472,11 +471,20 @@ struct SignScratch<P: ParameterSet> {
     w0: P::VecK,
     w1: P::VecK,
     c: Poly,
+    /// One product with the challenge.
+    t: Poly,
 }
 
 impl<P: ParameterSet> SignScratch<P> {
     fn new() -> Self {
-        Self { y: P::VecL::zeroed(), z: P::VecL::zeroed(), w0: P::VecK::zeroed(), w1: P::VecK::zeroed(), c: Poly::ZERO }
+        Self {
+            y: P::VecL::zeroed(),
+            z: P::VecL::zeroed(),
+            w0: P::VecK::zeroed(),
+            w1: P::VecK::zeroed(),
+            c: Poly::ZERO,
+            t: Poly::ZERO,
+        }
     }
 }
 
@@ -487,6 +495,7 @@ impl<P: ParameterSet> Drop for SignScratch<P> {
         self.w0.as_mut().zeroize();
         self.w1.as_mut().zeroize();
         self.c.zeroize();
+        self.t.zeroize();
     }
 }
 
