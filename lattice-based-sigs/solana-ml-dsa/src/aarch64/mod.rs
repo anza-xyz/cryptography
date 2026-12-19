@@ -3,10 +3,14 @@
 //!
 //! NEON is part of the AArch64 baseline, so there is no runtime detection.
 
-use crate::{
-    field::{centered, pow, Q},
-    ntt::ZETAS,
-    poly::Poly,
+use {
+    crate::{
+        field::{centered, pow, Q},
+        ntt::ZETAS,
+        poly::{Poly, N},
+        sample::reject_uniform_scalar,
+    },
+    core::arch::aarch64::*,
 };
 
 #[cfg(target_vendor = "apple")]
@@ -211,6 +215,37 @@ pub fn dot(out: &mut Poly, a: &[Poly], b: &[Poly]) {
     unsafe { solana_ml_dsa_aarch64_dot(out.0.as_mut_ptr(), a.as_ptr().cast(), b.as_ptr().cast(), a.len()) }
 }
 
+/// [`reject_uniform_scalar`], eight candidates at a time while they are all accepted, which is
+/// the case 99% of the time. Handles public data only.
+pub fn reject_uniform(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -> usize {
+    /// Spreads four 3-byte candidates over the four lanes; the top byte of each lane is zeroed.
+    /// The first four candidates of a step start at byte 0 of their load.
+    const SPREAD_LOW: [u8; 16] = [0, 1, 2, 0xff, 3, 4, 5, 0xff, 6, 7, 8, 0xff, 9, 10, 11, 0xff];
+    /// The last four are loaded with the 16 bytes that end the step, so they start at byte 4.
+    const SPREAD_HIGH: [u8; 16] = [4, 5, 6, 0xff, 7, 8, 9, 0xff, 10, 11, 12, 0xff, 13, 14, 15, 0xff];
+    let mut pos = 0;
+    while count + 8 <= N && pos + 24 <= bytes.len() {
+        // SAFETY: the loads stay inside `bytes` and the stores inside `a`, by the loop condition.
+        let accepted = unsafe {
+            let (mask, q) = (vdupq_n_u32(0x7f_ffff), vdupq_n_u32(Q as u32));
+            let lo = vld1q_u8(bytes.as_ptr().add(pos));
+            let hi = vld1q_u8(bytes.as_ptr().add(pos + 8));
+            let lo = vandq_u32(vreinterpretq_u32_u8(vqtbl1q_u8(lo, vld1q_u8(SPREAD_LOW.as_ptr()))), mask);
+            let hi = vandq_u32(vreinterpretq_u32_u8(vqtbl1q_u8(hi, vld1q_u8(SPREAD_HIGH.as_ptr()))), mask);
+            vst1q_u32(a.as_mut_ptr().add(count).cast(), lo);
+            vst1q_u32(a.as_mut_ptr().add(count + 4).cast(), hi);
+            vminvq_u32(vandq_u32(vcltq_u32(lo, q), vcltq_u32(hi, q))) != 0
+        };
+        if accepted {
+            count += 8;
+        } else {
+            count = reject_uniform_scalar(a, count, &bytes[pos..pos + 24]);
+        }
+        pos += 24;
+    }
+    reject_uniform_scalar(a, count, &bytes[pos..])
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     extern crate std;
@@ -275,6 +310,24 @@ pub(crate) mod tests {
             inverse_to_montgomery(&mut got);
             assert_eq!(canonical(&got), canonical(&want));
             assert!(max_abs(&got) < Q);
+        }
+    }
+
+    #[test]
+    fn reject_uniform_matches_scalar() {
+        for seed in 0..20u64 {
+            let noise = random_poly(seed, 127);
+            let mut bytes: Vec<u8> = (0..840).map(|i| (noise.0[i % 256] as u8).wrapping_mul(i as u8 | 1)).collect();
+            // Plant rejected candidates (0x7fffff after masking), densely in later rounds.
+            for i in (0..840 / 3).filter(|i| i % (37 - seed as usize) == 5) {
+                bytes[3 * i..3 * i + 3].fill(0xff);
+            }
+            for (start, len) in [(0, 840), (0, 168), (250, 840), (255, 27), (3, 30)] {
+                let (mut want, mut got) = ([-1; N], [-1; N]);
+                let count = reject_uniform_scalar(&mut want, start, &bytes[..len]);
+                assert_eq!(reject_uniform(&mut got, start, &bytes[..len]), count);
+                assert_eq!(got[..count], want[..count]);
+            }
         }
     }
 

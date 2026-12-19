@@ -18,19 +18,22 @@ const BATCH_S: usize = 4;
 
 /// Appends coefficients below `Q` taken from 3-byte chunks of `bytes` until `a` is full; returns
 /// the new count.
-fn reject_uniform(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -> usize {
+pub fn reject_uniform_scalar(a: &mut [i32; N], mut count: usize, bytes: &[u8]) -> usize {
     for chunk in bytes.as_chunks::<3>().0 {
         if count == N {
             break;
         }
         let t = i32::from_le_bytes([chunk[0], chunk[1], chunk[2] & 0x7f, 0]);
-        if t < Q {
-            a[count] = t;
-            count += 1;
-        }
+        a[count] = t;
+        count += usize::from(t < Q);
     }
     count
 }
+
+#[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
+use crate::aarch64::reject_uniform;
+#[cfg(not(all(target_arch = "aarch64", not(feature = "portable"))))]
+use reject_uniform_scalar as reject_uniform;
 
 /// `ExpandA` (Algorithm 32): the matrix in row-major order, already in the transform domain.
 pub fn expand_a<P: ParameterSet>(matrix: &mut [Poly], rho: &[u8; 32]) {
@@ -67,14 +70,15 @@ fn reject_bounded(a: &mut [i32; N], mut count: usize, bytes: &[u8], eta: i32) ->
             if count == N {
                 return count;
             }
-            if eta == 2 && t < 15 {
+            // Written unconditionally and kept only if accepted, so that no branch depends on `t`.
+            let (value, accepted) = if eta == 2 {
                 // t mod 5 without a division.
-                a[count] = 2 - (t - ((205 * t) >> 10) * 5);
-                count += 1;
-            } else if eta == 4 && t < 9 {
-                a[count] = 4 - t;
-                count += 1;
-            }
+                (2 - (t - ((205 * t) >> 10) * 5), t < 15)
+            } else {
+                (4 - t, t < 9)
+            };
+            a[count] = value;
+            count += usize::from(accepted);
         }
     }
     count
