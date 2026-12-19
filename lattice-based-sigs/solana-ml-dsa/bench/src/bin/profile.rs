@@ -2,7 +2,7 @@
 //! `cargo run --release --bin profile -- 44 sign & sample profile 3`.
 //!
 //! Arguments: the parameter set (44, 65 or 87) and the operation (keygen, sign, verify,
-//! load-signing-key or load-verifying-key).
+//! load-signing-key, load-verifying-key, sign-from-bytes or verify-from-bytes).
 
 use {
     solana_ml_dsa::{MlDsa44, MlDsa65, MlDsa87, ParameterSet, SigningKey, VerifyingKey},
@@ -25,6 +25,14 @@ fn run<P: ParameterSet>(operation: &str) {
             "verify" => vk.verify(b"message", b"", black_box(&signature)).unwrap(),
             "load-signing-key" => drop(black_box(SigningKey::<P>::from_bytes(black_box(&sk_bytes)).unwrap())),
             "load-verifying-key" => drop(black_box(VerifyingKey::<P>::from_bytes(black_box(&vk_bytes)))),
+            "sign-from-bytes" => {
+                let sk = SigningKey::<P>::from_bytes(black_box(&sk_bytes));
+                black_box(sk.as_ref().unwrap().sign_deterministic(&count.to_le_bytes(), b"").unwrap());
+            }
+            "verify-from-bytes" => {
+                let vk = VerifyingKey::<P>::from_bytes(black_box(&vk_bytes));
+                vk.verify(b"message", b"", black_box(&signature)).unwrap();
+            }
             other => panic!("unknown operation {other}"),
         }
         count += 1;

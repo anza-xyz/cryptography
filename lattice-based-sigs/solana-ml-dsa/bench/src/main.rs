@@ -213,8 +213,9 @@ macro_rules! bench_set {
         ];
         let sign_bytes = [
             time(MESSAGES, |i| {
-                let sk = SigningKey::<P>::from_bytes(black_box(&sk_bytes)).unwrap();
-                black_box(sk.sign_deterministic(&messages[i], CONTEXT).unwrap());
+                // Used where it was built: unwrapping the result itself would move the whole key.
+                let sk = SigningKey::<P>::from_bytes(black_box(&sk_bytes));
+                black_box(sk.as_ref().unwrap().sign_deterministic(&messages[i], CONTEXT).unwrap());
             }),
             native_sign_time,
             time(MESSAGES, |i| {
