@@ -3,7 +3,7 @@
 //! Every function here runs in time independent of the coefficient values.
 
 use {
-    crate::field::{freeze, reduce32, D, Q},
+    crate::field::{caddq, freeze, reduce32, D, Q},
     zeroize::DefaultIsZeroes,
 };
 
@@ -88,11 +88,12 @@ fn decompose_coeff(a: i32, gamma2: i32) -> (i32, i32) {
     (high, low)
 }
 
-/// `Decompose` of coefficients in `[0, Q)`: `a` becomes the high part and `low` the low part.
+/// `Decompose` of coefficients in `(-Q, Q)`, as the inverse transform leaves them: `a` becomes
+/// the high part and `low` the low part.
 #[inline]
 pub fn decompose(a: &mut Poly, low: &mut Poly, gamma2: i32) {
     for (x, l) in a.0.iter_mut().zip(&mut low.0) {
-        (*x, *l) = decompose_coeff(*x, gamma2);
+        (*x, *l) = decompose_coeff(caddq(*x), gamma2);
     }
 }
 
@@ -126,13 +127,13 @@ pub fn make_hint(low: &mut Poly, high: &Poly, gamma2: i32) -> usize {
     ones
 }
 
-/// `UseHint` (Algorithm 40) for every coefficient of `a` in `[0, Q)`; `a` becomes the corrected
+/// `UseHint` (Algorithm 40) for every coefficient of `a` in `(-Q, Q)`; `a` becomes the corrected
 /// high part. Not constant time: verification only.
 #[inline]
 pub fn use_hint(a: &mut Poly, hint: &Poly, gamma2: i32) {
     // Without branches, so that the loop is vectorized.
     for (x, &h) in a.0.iter_mut().zip(&hint.0) {
-        let (high, low) = decompose_coeff(*x, gamma2);
+        let (high, low) = decompose_coeff(caddq(*x), gamma2);
         // One up if the low part is positive, one down otherwise, where the hint is set.
         let moved = high + h * (1 - 2 * ((low - 1) >> 31 & 1));
         *x = if gamma2 == (Q - 1) / 32 {

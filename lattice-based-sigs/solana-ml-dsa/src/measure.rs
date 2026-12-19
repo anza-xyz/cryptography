@@ -64,15 +64,13 @@ fn micro() {
     time("dot, 1 term", || ntt::dot(black_box(&mut out), &matrix[..1], &matrix[4..5]));
     time("dot, 4 terms", || ntt::dot(black_box(&mut out), &matrix[..4], &matrix[4..8]));
     let mut low = Poly::ZERO;
-    time("freeze + decompose", || {
+    time("decompose", || {
         let mut b = a;
-        poly::freeze_all(&mut b);
         poly::decompose(&mut b, &mut low, P::GAMMA2)
     });
     let hint = Poly(core::array::from_fn(|i| (i % 7 == 0) as i32));
-    time("freeze + use_hint", || {
+    time("use_hint", || {
         let mut b = a;
-        poly::freeze_all(&mut b);
         poly::use_hint(black_box(&mut b), &hint, P::GAMMA2)
     });
     time("exceeds", || {

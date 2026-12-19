@@ -381,7 +381,6 @@ impl<P: ParameterSet> SigningKey<P> {
         let packed = &mut packed[..packed_len(encode::w1_bits::<P>())];
         for (high, low) in w1.iter_mut().zip(w0.iter_mut()) {
             ntt::inverse_to_montgomery(high);
-            poly::freeze_all(high);
             poly::decompose(high, low, P::GAMMA2);
             encode::pack_w1::<P>(packed, high);
             xof.update(packed);
@@ -607,7 +606,6 @@ impl<P: ParameterSet> VerifyingKey<P> {
             // One sum for the whole row: the key stores `t1` negated.
             ntt::dot_plus(&mut w, row, z.as_ref(), &c, t1);
             ntt::inverse_to_montgomery(&mut w);
-            poly::freeze_all(&mut w);
             poly::use_hint(&mut w, hint, P::GAMMA2);
             encode::pack_w1::<P>(packed, &w);
             xof.update(packed);
