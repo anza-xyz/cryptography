@@ -12,6 +12,8 @@ rust-version = { workspace = true }
 [features]
 # Use the portable arithmetic and Keccak even where an assembly backend exists (for testing).
 portable = ["solana-keccak/portable"]
+# Compile in the Valgrind hooks used by `tests/ct.rs`. Not for production builds.
+ct-testing = []
 
 [dependencies]
 solana-keccak = { workspace = true }
@@ -21,3 +23,7 @@ zeroize = { workspace = true }
 hex = { workspace = true }
 serde_json = "1"
 sha2 = { workspace = true }
+
+[[test]]
+name = "ct"
+required-features = ["ct-testing"]

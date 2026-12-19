@@ -37,13 +37,19 @@
 
 #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
 mod aarch64;
+mod ct;
 mod encode;
 mod field;
+#[cfg(test)]
+mod measure;
 mod ntt;
 mod params;
 mod poly;
 mod sample;
 
+#[cfg(feature = "ct-testing")]
+#[doc(hidden)]
+pub use ct::{classify, declassify};
 pub use params::{ByteArray, MlDsa44, MlDsa65, MlDsa87, ParameterSet};
 use {
     encode::packed_len,
@@ -118,6 +124,13 @@ fn matrix_mul<P: ParameterSet>(w: &mut [Poly], matrix: &[Poly], v: &[Poly]) {
     for (out, row) in w.iter_mut().zip(matrix.chunks_exact(P::L)) {
         ntt::dot(out, row, v);
     }
+}
+
+/// The outcome of one rejection test of the signing loop, which is public: the standard's
+/// security argument has the signer reveal the number of attempts.
+fn rejected(test: bool) -> bool {
+    ct::declassify(&test);
+    test
 }
 
 /// `tr = H(pk)`.
@@ -227,6 +240,8 @@ impl<P: ParameterSet> SigningKey<P> {
         for (poly, input) in key.s2.as_mut().iter_mut().zip(bytes[Self::S2_AT..].chunks_exact(Self::ETA_LEN)) {
             valid &= encode::unpack_eta::<P>(poly, input);
         }
+        // Whether the key is well formed is not secret.
+        ct::declassify(&valid);
         if !valid {
             return Err(Error::MalformedSigningKey);
         }
@@ -314,6 +329,9 @@ impl<P: ParameterSet> SigningKey<P> {
             xof.update(packed);
         }
         xof.squeeze(c_tilde);
+        // The challenge is public if the attempt succeeds, and a rejected one reveals nothing
+        // useful: it is a hash of values that are discarded.
+        ct::declassify(c_tilde);
         sample::sample_in_ball::<P>(c, c_tilde);
         ntt::forward(c);
 
@@ -325,7 +343,7 @@ impl<P: ParameterSet> SigningKey<P> {
             ntt::inverse_to_montgomery(z);
             poly::add_assign(z, y);
             poly::reduce(z);
-            if poly::exceeds(z, P::GAMMA1 - P::BETA) {
+            if rejected(poly::exceeds(z, P::GAMMA1 - P::BETA)) {
                 return false;
             }
         }
@@ -338,7 +356,7 @@ impl<P: ParameterSet> SigningKey<P> {
             ntt::inverse_to_montgomery(t);
             poly::sub_assign(low, t);
             poly::reduce(low);
-            if poly::exceeds(low, P::GAMMA2 - P::BETA) {
+            if rejected(poly::exceeds(low, P::GAMMA2 - P::BETA)) {
                 return false;
             }
         }
@@ -349,15 +367,18 @@ impl<P: ParameterSet> SigningKey<P> {
             ntt::dot(t, core::slice::from_ref(c), core::slice::from_ref(t0));
             ntt::inverse_to_montgomery(t);
             poly::reduce(t);
-            if poly::exceeds(t, P::GAMMA2) {
+            if rejected(poly::exceeds(t, P::GAMMA2)) {
                 return false;
             }
             poly::add_assign(low, t);
             ones += poly::make_hint(low, high, P::GAMMA2);
         }
-        if ones > P::OMEGA {
+        if rejected(ones > P::OMEGA) {
             return false;
         }
+        // The attempt succeeded, so z and the hint are the signature: public.
+        ct::declassify(z);
+        ct::declassify(w0);
 
         let (z_bytes, hint_bytes) = rest.split_at_mut(P::L * packed_len(encode::z_bits::<P>()));
         for (z, out) in z.iter().zip(z_bytes.chunks_exact_mut(packed_len(encode::z_bits::<P>()))) {
@@ -531,70 +552,5 @@ impl<P: ParameterSet> VerifyingKey<P> {
         } else {
             Err(Error::InvalidSignature)
         }
-    }
-}
-
-#[cfg(test)]
-mod micro {
-    extern crate std;
-    use {super::*, std::println, std::time::Instant};
-
-    fn time(name: &str, mut f: impl FnMut()) {
-        let mut best = f64::INFINITY;
-        for _ in 0..20 {
-            let t = Instant::now();
-            for _ in 0..200 {
-                f();
-            }
-            best = best.min(t.elapsed().as_nanos() as f64 / 200.0);
-        }
-        println!("{name:>28}: {best:9.1} ns");
-    }
-
-    #[test]
-    #[ignore]
-    fn micro() {
-        type P = MlDsa44;
-        let mut m = <P as ParameterSet>::Matrix::zeroed();
-        time("expand_a 44 (16 polys)", || sample::expand_a::<P>(m.as_mut(), &[1; 32]));
-        let mut y = <P as ParameterSet>::VecL::zeroed();
-        time("expand_mask 44 (4 polys)", || sample::expand_mask::<P>(y.as_mut(), &[1; 64], 0));
-        time("expand_s 44 (4 polys)", || sample::expand_s::<P>(y.as_mut(), &[1; 64], 0));
-        let mut a = m.as_ref()[0];
-        poly::reduce(&mut a);
-        time("ntt", || ntt::forward(std::hint::black_box(&mut a)));
-        poly::reduce(&mut a);
-        time("ntt portable plantard", || ntt::portable::forward(std::hint::black_box(&mut a)));
-        poly::reduce(&mut a);
-        time("ntt portable montgomery", || ntt::portable::forward_montgomery(std::hint::black_box(&mut a)));
-        poly::reduce(&mut a);
-        #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
-        time("ntt asm montgomery", || aarch64::tests::forward_montgomery(std::hint::black_box(&mut a)));
-        poly::reduce(&mut a);
-        time("reduce", || poly::reduce(std::hint::black_box(&mut a)));
-        time("invntt", || ntt::inverse_to_montgomery(std::hint::black_box(&mut a)));
-        let mut o = Poly::ZERO;
-        time("dot 1", || ntt::dot(&mut o, &m.as_ref()[..1], &m.as_ref()[4..5]));
-        time("dot 4", || ntt::dot(&mut o, &m.as_ref()[..4], &m.as_ref()[4..8]));
-        let mut lo = Poly::ZERO;
-        time("freeze+decompose", || {
-            let mut b = a;
-            poly::freeze_all(&mut b);
-            poly::decompose(&mut b, &mut lo, P::GAMMA2)
-        });
-        time("exceeds", || {
-            std::hint::black_box(poly::exceeds(std::hint::black_box(&a), 1000));
-        });
-        let mut buf = [0u8; 576];
-        time("pack_z", || encode::pack_z::<P>(&mut buf, std::hint::black_box(&lo)));
-        time("unpack_z", || encode::unpack_z::<P>(&mut lo, std::hint::black_box(&buf)));
-        time("pack_w1", || encode::pack_w1::<P>(&mut buf[..192], std::hint::black_box(&lo)));
-        time("unpack_t1", || encode::unpack_t1(&mut lo, std::hint::black_box(&buf[..320])));
-        time("sample_in_ball", || sample::sample_in_ball::<P>(&mut lo, &[3; 32]));
-        let mut st = [[7u64; 25]; 2];
-        time("keccak permute x1", || solana_keccak::permute(std::hint::black_box(&mut st[0])));
-        time("keccak permute x2", || solana_keccak::permute_batch(std::hint::black_box(&mut st)));
-        let mut out = [0u8; 64];
-        time("shake256 1KB", || hash(&[&[0u8; 1024]], std::hint::black_box(&mut out)));
     }
 }
