@@ -87,3 +87,19 @@ pub unsafe fn permute_batch(mut states: &mut [State]) {
     }
     rest.iter_mut().for_each(portable::keccak_f1600);
 }
+
+/// Safety: caller must have checked [`available`].
+pub unsafe fn permute_batch_and(states: &mut [State], rider: &mut State) {
+    // The rider takes the scalar place next to the last pair.
+    match states.len().checked_sub(2) {
+        Some(rest) => {
+            let (states, [s0, s1]) = states.split_at_mut(rest) else { unreachable!() };
+            permute3(s0, s1, rider);
+            permute_batch(states);
+        }
+        None => {
+            permute_batch(states);
+            portable::keccak_f1600(rider);
+        }
+    }
+}
