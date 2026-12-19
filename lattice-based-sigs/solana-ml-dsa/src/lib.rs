@@ -377,48 +377,51 @@ impl<P: ParameterSet> SigningKey<P> {
         hash(&[&bytes[32..64], rnd, &mu], &mut rho_second);
 
         let mut scratch = SignScratch::<P>::new();
+        scratch.commitment[..HASH_LEN].copy_from_slice(&mu);
         let mut signature = P::Signature::zeroed();
         let mut kappa = 0u16;
-        while !self.sign_attempt(&mut scratch, signature.as_mut(), &mu, &rho_second, kappa) {
+        sample::squeeze_mask::<P>(&mut scratch.mask_bytes, &rho_second, kappa, None);
+        while !self.sign_attempt(&mut scratch, signature.as_mut(), &rho_second, kappa) {
             kappa = kappa.wrapping_add(P::L as u16);
         }
         rho_second.zeroize();
         signature
     }
 
-    /// One iteration of the rejection loop of Algorithm 7. Returns whether `signature` was written.
+    /// One iteration of the rejection loop of Algorithm 7, with the mask of counter `kappa`
+    /// already squeezed into the scratch memory. Returns whether `signature` was written; if
+    /// not, the mask of the next iteration has been squeezed.
     fn sign_attempt(
         &self,
         scratch: &mut SignScratch<P>,
         signature: &mut [u8],
-        mu: &[u8; HASH_LEN],
         rho_second: &[u8; 64],
         kappa: u16,
     ) -> bool {
-        let SignScratch { y, z, w0, w1, c, offsets, t, mask_bytes } = scratch;
+        let SignScratch { y, z, w0, w1, c, offsets, t, mask_bytes, commitment } = scratch;
         let (y, z, w0, w1) = (y.as_mut(), z.as_mut(), w0.as_mut(), w1.as_mut());
 
         // w = A y, split into high bits w1 and low bits w0.
-        sample::expand_mask::<P>(y, mask_bytes, rho_second, kappa);
+        sample::unpack_mask::<P>(y, mask_bytes);
         z.copy_from_slice(y);
         for_each(z, ntt::forward);
         matrix_mul::<P>(w1, self.matrix.as_ref(), z);
         let (c_tilde, rest) = signature.split_at_mut(P::C_TILDE_LEN);
-        let mut xof = Sponge::shake256();
-        xof.update(mu);
-        let mut packed = [0u8; packed_len(6)];
-        let packed = &mut packed[..packed_len(encode::w1_bits::<P>())];
-        for (high, low) in w1.iter_mut().zip(w0.iter_mut()) {
+        let w1_len = packed_len(encode::w1_bits::<P>());
+        let commitment = &mut commitment[..HASH_LEN + P::K * w1_len];
+        for ((high, low), packed) in
+            w1.iter_mut().zip(w0.iter_mut()).zip(commitment[HASH_LEN..].chunks_exact_mut(w1_len))
+        {
             ntt::inverse_to_montgomery(high);
             poly::decompose(high, low, P::GAMMA2);
             encode::pack_w1::<P>(packed, high);
-            xof.update(packed);
         }
-        xof.squeeze(c_tilde);
-        // The challenge is public if the attempt succeeds, and a rejected one reveals nothing
-        // useful: it is a hash of values that are discarded.
-        ct::declassify(c_tilde);
-        sample::sample_in_ball_offsets::<P>(offsets, c_tilde);
+        // The challenge is a chain of hashes, one Keccak permutation after the other. They are
+        // done alongside those that squeeze the mask of the next attempt, which is needed more
+        // often than not: cheaper, even with that mask wasted once per signature.
+        let mut challenge = sample::ChallengeHash::new(commitment, c_tilde);
+        sample::squeeze_mask::<P>(mask_bytes, rho_second, kappa.wrapping_add(P::L as u16), Some(&mut challenge));
+        challenge.finish::<P>(offsets);
         let offsets = &offsets[..P::TAU];
 
         // r0 = low bits of w - c s2, rejected as soon as one polynomial is out of range. Which
@@ -507,6 +510,8 @@ struct SignScratch<P: ParameterSet> {
     /// One product with the challenge.
     t: Poly,
     mask_bytes: sample::MaskBytes,
+    /// What the challenge is the hash of: `mu`, then the encoding of `w1`.
+    commitment: [u8; HASH_LEN + 8 * packed_len(4)],
 }
 
 impl<P: ParameterSet> SignScratch<P> {
@@ -520,6 +525,7 @@ impl<P: ParameterSet> SignScratch<P> {
             offsets: [0; 64],
             t: Poly::ZERO,
             mask_bytes: sample::MaskBytes::new(),
+            commitment: [0; HASH_LEN + 8 * packed_len(4)],
         }
     }
 }
@@ -533,6 +539,7 @@ impl<P: ParameterSet> Drop for SignScratch<P> {
         self.c.zeroize();
         self.offsets.zeroize();
         self.t.zeroize();
+        self.commitment.zeroize();
     }
 }
 

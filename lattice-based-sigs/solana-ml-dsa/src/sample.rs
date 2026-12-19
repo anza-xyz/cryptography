@@ -150,14 +150,16 @@ pub fn expand_s<P: ParameterSet>(s: &mut [Poly], rho_prime: &[u8; 64], first: us
     seeds.as_flattened_mut().zeroize();
 }
 
-/// The sponge output [`expand_mask`] unpacks: enough blocks for 20 bits per coefficient of every
-/// polynomial of a batch. The caller keeps it across calls, so that it is cleared and wiped once
+/// The sponge output of `ExpandMask`: enough blocks for 20 bits per coefficient of every
+/// polynomial of a vector. The caller keeps it across calls, so that it is cleared and wiped once
 /// per signature instead of once per attempt.
-pub struct MaskBytes([[u8; 5 * RATE_SHAKE256]; BATCH]);
+pub struct MaskBytes([[u8; MASK_BLOCKS * RATE_SHAKE256]; BATCH]);
+
+const MASK_BLOCKS: usize = 5;
 
 impl MaskBytes {
     pub fn new() -> Self {
-        Self([[0; 5 * RATE_SHAKE256]; BATCH])
+        Self([[0; MASK_BLOCKS * RATE_SHAKE256]; BATCH])
     }
 }
 
@@ -167,25 +169,101 @@ impl Drop for MaskBytes {
     }
 }
 
-/// `ExpandMask` (Algorithm 34): `y[r]` is derived from `rho_second` and the counter `kappa + r`.
-pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], bytes: &mut MaskBytes, rho_second: &[u8; 64], kappa: u16) {
-    let packed = packed_len(z_bits::<P>());
-    let mut seeds = [[0u8; 66]; BATCH];
-    let bufs = &mut bytes.0;
-    for (chunk_index, chunk) in y.chunks_mut(BATCH).enumerate() {
-        let n = chunk.len();
+/// The first half of `ExpandMask` (Algorithm 34): squeezes the bytes of the vector derived from
+/// `rho_second` and the counters from `kappa` on.
+///
+/// The permutations of `alongside`, as many as there is room for, are done in the same Keccak
+/// calls. That is how the signing loop pays for its challenge hash, which cannot be batched:
+/// it squeezes the mask of the next attempt, needed more often than not, while hashing.
+pub fn squeeze_mask<P: ParameterSet>(
+    bytes: &mut MaskBytes,
+    rho_second: &[u8; 64],
+    kappa: u16,
+    mut alongside: Option<&mut ChallengeHash>,
+) {
+    let mut seeds = [[0u8; 66]; 3];
+    let mut first = 0;
+    while first < P::L {
+        // A three if the rest is odd, then pairs. The backends that permute three states at
+        // once have room for a state of the challenge hash next to a pair.
+        let n = if (P::L - first) % 2 == 1 { 3 } else { 2 };
         for (i, seed) in seeds[..n].iter_mut().enumerate() {
             seed[..64].copy_from_slice(rho_second);
-            let counter = kappa.wrapping_add((chunk_index * BATCH + i) as u16);
-            seed[64..].copy_from_slice(&counter.to_le_bytes());
+            seed[64..].copy_from_slice(&kappa.wrapping_add((first + i) as u16).to_le_bytes());
         }
-        let mut xof = SpongeBatch::<BATCH>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
-        xof.squeeze_blocks(&mut bufs.each_mut().map(|b| &mut b[..])[..n]);
-        for (poly, buf) in chunk.iter_mut().zip(bufs.iter()) {
-            unpack_z::<P>(poly, &buf[..packed]);
+        let mut xof = SpongeBatch::<3>::shake256(&seeds.each_ref().map(|s| &s[..])[..n]);
+        for block_index in 0..MASK_BLOCKS {
+            let rider = alongside.as_deref_mut().filter(|_| n == 2).map(ChallengeHash::advance);
+            xof.squeeze_block_with(rider, |i, block| {
+                bytes.0[first + i][block_index * RATE_SHAKE256..][..RATE_SHAKE256].copy_from_slice(block);
+            });
         }
+        first += n;
     }
     seeds.as_flattened_mut().zeroize();
+}
+
+/// The second half of `ExpandMask`: the vector `y` of the bytes of [`squeeze_mask`].
+pub fn unpack_mask<P: ParameterSet>(y: &mut [Poly], bytes: &MaskBytes) {
+    for (poly, buf) in y.iter_mut().zip(&bytes.0) {
+        unpack_z::<P>(poly, &buf[..packed_len(z_bits::<P>())]);
+    }
+}
+
+/// `ExpandMask` (Algorithm 34): `y[r]` is derived from `rho_second` and the counter `kappa + r`.
+#[cfg(test)]
+pub fn expand_mask<P: ParameterSet>(y: &mut [Poly], bytes: &mut MaskBytes, rho_second: &[u8; 64], kappa: u16) {
+    squeeze_mask::<P>(bytes, rho_second, kappa, None);
+    unpack_mask::<P>(y, bytes);
+}
+
+/// The chain of hashes that turns a message into a challenge: the commitment hash `c_tilde` of
+/// the message, then the sponge `SampleInBall` reads. One permutation depends on the one before,
+/// so they can only be batched with permutations of something else: see [`squeeze_mask`].
+pub struct ChallengeHash<'a> {
+    message: &'a [u8],
+    c_tilde: &'a mut [u8],
+    hash: Sponge,
+    padded: bool,
+    ball: Option<Sponge>,
+}
+
+impl<'a> ChallengeHash<'a> {
+    pub fn new(message: &'a [u8], c_tilde: &'a mut [u8]) -> Self {
+        Self { message, c_tilde, hash: Sponge::shake256(), padded: false, ball: None }
+    }
+
+    /// Takes the chain one step further, to its next permutation, and returns the sponge in
+    /// which that permutation is due. At the end of the chain that sponge needs none.
+    fn advance(&mut self) -> &mut Sponge {
+        if !self.padded {
+            let (block, rest) = self.message.split_at(self.message.len().min(RATE_SHAKE256));
+            self.hash.update(block);
+            self.message = rest;
+            if block.len() < RATE_SHAKE256 {
+                self.hash.pad();
+                self.padded = true;
+            }
+            return &mut self.hash;
+        }
+        self.ball.get_or_insert_with(|| {
+            self.hash.squeeze(self.c_tilde);
+            // The challenge is public if the attempt succeeds, and a rejected one reveals nothing
+            // useful: it is a hash of values that are discarded.
+            crate::ct::declassify(self.c_tilde);
+            challenge_sponge(self.c_tilde)
+        })
+    }
+
+    /// Completes the chain: `c_tilde` is set, and the first `TAU` entries of `offsets` are the
+    /// table offsets of the nonzero coefficients of the challenge, as the sparse products take
+    /// them.
+    pub fn finish<P: ParameterSet>(mut self, offsets: &mut Offsets) {
+        while self.ball.is_none() {
+            self.advance();
+        }
+        sample_in_ball_offsets_from::<P>(offsets, self.ball.take().unwrap());
+    }
 }
 
 /// `SampleInBall` (Algorithm 29): a polynomial with `TAU` coefficients in `{-1, 1}` and the rest
@@ -215,7 +293,13 @@ pub fn sample_in_ball_from<P: ParameterSet>(c: &mut Poly, xof: Sponge) {
 
 /// [`sample_in_ball`] in the form the sparse products take: sets the first `TAU` entries of
 /// `offsets` to the table offsets of the nonzero coefficients of the challenge.
+#[cfg(test)]
 pub fn sample_in_ball_offsets<P: ParameterSet>(offsets: &mut Offsets, c_tilde: &[u8]) {
+    sample_in_ball_offsets_from::<P>(offsets, challenge_sponge(c_tilde));
+}
+
+/// [`sample_in_ball_offsets`] from the sponge of the challenge.
+pub fn sample_in_ball_offsets_from<P: ParameterSet>(offsets: &mut Offsets, xof: Sponge) {
     // Instead of shuffling 256 coefficients, follow the nonzero ones: where each is, and which
     // one is at each index. Indices without one point at a spare entry, so that no step has to
     // ask whether the coefficient it moves is zero.
@@ -224,7 +308,7 @@ pub fn sample_in_ball_offsets<P: ParameterSet>(offsets: &mut Offsets, c_tilde: &
     let mut index = [0u8; 64];
     let mut negative = [false; 64];
     let mut count = 0;
-    ball_steps::<P>(challenge_sponge(c_tilde), |i, j, sign| {
+    ball_steps::<P>(xof, |i, j, sign| {
         let moved = at[j];
         index[moved as usize] = i as u8;
         at[i] = moved;
