@@ -85,6 +85,8 @@ macro_rules! permute4 {
         for (i, v) in last.iter().enumerate() {
             *$s[i].add(24) = *v;
         }
+        // The states may hold secret input.
+        zeroize::Zeroize::zeroize(&mut last);
     }};
 }
 
@@ -131,7 +133,7 @@ unsafe fn permute8(s: [*mut u64; 8]) {
         let t = transpose8x64(core::array::from_fn(|i| _mm512_loadu_si512(s[i].add(8 * q) as *const _)));
         a[8 * q..8 * q + 8].copy_from_slice(&t);
     }
-    let last: [i64; 8] = core::array::from_fn(|i| *s[i].add(24) as i64);
+    let mut last: [u64; 8] = core::array::from_fn(|i| *s[i].add(24));
     a[24] = _mm512_loadu_si512(last.as_ptr() as *const _);
     for r in (0..24).step_by(2) {
         keccak_round_avx512!(a, _mm512_set1_epi64(RC[r] as i64));
@@ -143,11 +145,12 @@ unsafe fn permute8(s: [*mut u64; 8]) {
             _mm512_storeu_si512(s[i].add(8 * q) as *mut _, *v);
         }
     }
-    let mut last = [0u64; 8];
     _mm512_storeu_si512(last.as_mut_ptr() as *mut _, a[24]);
     for (i, v) in last.iter().enumerate() {
         *s[i].add(24) = *v;
     }
+    // The states may hold secret input.
+    zeroize::Zeroize::zeroize(&mut last);
 }
 
 /// Permutes every state in `states` and `rider`, which need not lie next to them, with the
