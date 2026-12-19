@@ -35,13 +35,15 @@ impl DefaultIsZeroes for Table {}
 impl Table {
     /// Prepares `s`, whose coefficients are in `[-ETA, ETA]`.
     pub fn set<P: ParameterSet>(&mut self, s: &Poly) {
-        let (first, rest) = self.0.split_at_mut(N);
-        let (second, third) = rest.split_at_mut(N);
-        for (((minus, plus), again), &coeff) in first.iter_mut().zip(second).zip(third).zip(&s.0) {
-            *minus = (P::ETA - coeff) as u8;
-            *plus = (P::ETA + coeff) as u8;
-            *again = *minus;
-        }
+        vectorized!({
+            let (first, rest) = self.0.split_at_mut(N);
+            let (second, third) = rest.split_at_mut(N);
+            for (((minus, plus), again), &coeff) in first.iter_mut().zip(second).zip(third).zip(&s.0) {
+                *minus = (P::ETA - coeff) as u8;
+                *plus = (P::ETA + coeff) as u8;
+                *again = *minus;
+            }
+        })
     }
 }
 
@@ -80,29 +82,31 @@ pub fn challenge(c: &mut Poly, offsets: &[u16]) {
 /// Sets `out` to the product of the challenge with offsets `offsets` and the polynomial of
 /// `table`. The coefficients are exact: at most `BETA` in absolute value.
 pub fn mul<P: ParameterSet>(out: &mut Poly, table: &Table, offsets: &[u16]) {
-    // Table entries are at most 2 ETA, so this many of them can be summed in a byte.
-    let group = 255 / (2 * P::ETA as usize);
-    let mut bias = offsets.len() as i32 * P::ETA;
-    for offsets in offsets.chunks(group) {
-        let mut sum = [0u8; N];
-        for &offset in offsets {
-            let window: &[u8; N] = table.0[offset as usize..][..N].try_into().unwrap();
-            for (sum, entry) in sum.iter_mut().zip(window) {
-                *sum += entry;
+    vectorized!({
+        // Table entries are at most 2 ETA, so this many of them can be summed in a byte.
+        let group = 255 / (2 * P::ETA as usize);
+        let mut bias = offsets.len() as i32 * P::ETA;
+        for offsets in offsets.chunks(group) {
+            let mut sum = [0u8; N];
+            for &offset in offsets {
+                let window: &[u8; N] = table.0[offset as usize..][..N].try_into().unwrap();
+                for (sum, entry) in sum.iter_mut().zip(window) {
+                    *sum += entry;
+                }
+            }
+            // The first group overwrites `out` and removes what was added to the table entries.
+            if bias != 0 {
+                for (out, sum) in out.0.iter_mut().zip(sum) {
+                    *out = sum as i32 - bias;
+                }
+                bias = 0;
+            } else {
+                for (out, sum) in out.0.iter_mut().zip(sum) {
+                    *out += sum as i32;
+                }
             }
         }
-        // The first group overwrites `out` and removes what was added to the table entries.
-        if bias != 0 {
-            for (out, sum) in out.0.iter_mut().zip(sum) {
-                *out = sum as i32 - bias;
-            }
-            bias = 0;
-        } else {
-            for (out, sum) in out.0.iter_mut().zip(sum) {
-                *out += sum as i32;
-            }
-        }
-    }
+    })
 }
 
 #[cfg(test)]

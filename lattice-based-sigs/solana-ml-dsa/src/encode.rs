@@ -59,19 +59,27 @@ fn unpack(a: &mut Poly, input: &[u8], bits: u32, f: impl Fn(i32) -> i32) {
 pub const T1_BITS: u32 = 23 - D;
 
 pub fn pack_t1(out: &mut [u8], a: &Poly) {
-    pack(out, a, T1_BITS, |x| x);
+    vectorized!({
+        pack(out, a, T1_BITS, |x| x);
+    })
 }
 
 pub fn unpack_t1(a: &mut Poly, input: &[u8]) {
-    unpack(a, input, T1_BITS, |x| x);
+    vectorized!({
+        unpack(a, input, T1_BITS, |x| x);
+    })
 }
 
 pub fn pack_t0(out: &mut [u8], a: &Poly) {
-    pack(out, a, D, |x| (1 << (D - 1)) - x);
+    vectorized!({
+        pack(out, a, D, |x| (1 << (D - 1)) - x);
+    })
 }
 
 pub fn unpack_t0(a: &mut Poly, input: &[u8]) {
-    unpack(a, input, D, |x| (1 << (D - 1)) - x);
+    vectorized!({
+        unpack(a, input, D, |x| (1 << (D - 1)) - x);
+    })
 }
 
 /// Bits per coefficient of `s1` and `s2`.
@@ -84,13 +92,17 @@ pub const fn eta_bits<P: ParameterSet>() -> u32 {
 }
 
 pub fn pack_eta<P: ParameterSet>(out: &mut [u8], a: &Poly) {
-    pack(out, a, eta_bits::<P>(), |x| P::ETA - x);
+    vectorized!({
+        pack(out, a, eta_bits::<P>(), |x| P::ETA - x);
+    })
 }
 
 /// Returns whether every coefficient is in `[-ETA, ETA]`.
 pub fn unpack_eta<P: ParameterSet>(a: &mut Poly, input: &[u8]) -> bool {
-    unpack(a, input, eta_bits::<P>(), |x| P::ETA - x);
-    a.0.iter().fold(0, |bad, &x| bad | (x + P::ETA)) >= 0
+    vectorized!({
+        unpack(a, input, eta_bits::<P>(), |x| P::ETA - x);
+        a.0.iter().fold(0, |bad, &x| bad | (x + P::ETA)) >= 0
+    })
 }
 
 /// Bits per coefficient of `z`.
@@ -126,22 +138,31 @@ pub const fn w1_bits<P: ParameterSet>() -> u32 {
 }
 
 pub fn pack_w1<P: ParameterSet>(out: &mut [u8], a: &Poly) {
-    pack(out, a, w1_bits::<P>(), |x| x);
+    vectorized!({
+        pack(out, a, w1_bits::<P>(), |x| x);
+    })
 }
 
 /// `HintBitPack` (Algorithm 20). `out` has `OMEGA + K` bytes; the hint has at most `OMEGA` ones.
+///
+/// The hint is public by then. The ones are found 32 coefficients at a time, from a mask of the
+/// nonzero ones that the compiler computes in vector registers.
 pub fn pack_hint<P: ParameterSet>(out: &mut [u8], hint: &[Poly]) {
-    out.fill(0);
-    let mut count = 0;
-    for (i, h) in hint.iter().enumerate() {
-        for (j, &bit) in h.0.iter().enumerate() {
-            if bit != 0 {
-                out[count] = j as u8;
-                count += 1;
+    vectorized!({
+        out.fill(0);
+        let mut count = 0;
+        for (i, h) in hint.iter().enumerate() {
+            for (chunk_index, chunk) in h.0.chunks_exact(32).enumerate() {
+                let mut ones = chunk.iter().enumerate().fold(0u32, |ones, (j, &bit)| ones | ((bit != 0) as u32) << j);
+                while ones != 0 {
+                    out[count] = (32 * chunk_index) as u8 + ones.trailing_zeros() as u8;
+                    count += 1;
+                    ones &= ones - 1;
+                }
             }
+            out[P::OMEGA + i] = count as u8;
         }
-        out[P::OMEGA + i] = count as u8;
-    }
+    })
 }
 
 /// Whether `input` is a well-formed hint encoding, by the checks of `HintBitUnpack`

@@ -40,6 +40,31 @@
 // Chunk lengths here depend on the parameter set, which `as_chunks` cannot express.
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+/// Evaluates `$body` compiled for AVX2 on x86-64 CPUs that have it, so that the compiler
+/// vectorizes its loops for 256-bit registers, and as it is elsewhere. Only the instructions
+/// differ, so the body is constant time either way if it is at all.
+macro_rules! vectorized {
+    ($body:expr) => {{
+        #[cfg(all(target_arch = "x86_64", not(feature = "portable")))]
+        {
+            #[target_feature(enable = "avx2")]
+            unsafe fn avx2<R>(f: impl FnOnce() -> R) -> R {
+                f()
+            }
+            if crate::x86::avx2_available() {
+                // SAFETY: the CPU has AVX2.
+                unsafe { avx2(|| $body) }
+            } else {
+                $body
+            }
+        }
+        #[cfg(not(all(target_arch = "x86_64", not(feature = "portable"))))]
+        {
+            $body
+        }
+    }};
+}
+
 #[cfg(all(target_arch = "aarch64", not(feature = "portable")))]
 mod aarch64;
 mod ct;

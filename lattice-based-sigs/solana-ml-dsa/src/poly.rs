@@ -39,36 +39,48 @@ impl<const LEN: usize> PolyArray for [Poly; LEN] {
 }
 
 pub fn add_assign(a: &mut Poly, b: &Poly) {
-    a.0.iter_mut().zip(&b.0).for_each(|(x, y)| *x += y);
+    vectorized!({
+        a.0.iter_mut().zip(&b.0).for_each(|(x, y)| *x += y);
+    })
 }
 
 pub fn sub_assign(a: &mut Poly, b: &Poly) {
-    a.0.iter_mut().zip(&b.0).for_each(|(x, y)| *x -= y);
+    vectorized!({
+        a.0.iter_mut().zip(&b.0).for_each(|(x, y)| *x -= y);
+    })
 }
 
 /// Brings every coefficient into `[-6283008, 6283008]`; see [`reduce32`].
 pub fn reduce(a: &mut Poly) {
-    a.0.iter_mut().for_each(|x| *x = reduce32(*x));
+    vectorized!({
+        a.0.iter_mut().for_each(|x| *x = reduce32(*x));
+    })
 }
 
 /// Brings every coefficient into `[0, Q)`.
 pub fn freeze_all(a: &mut Poly) {
-    a.0.iter_mut().for_each(|x| *x = freeze(*x));
+    vectorized!({
+        a.0.iter_mut().for_each(|x| *x = freeze(*x));
+    })
 }
 
 /// Multiplies by `-2^D`. Coefficients must be below `2^10`.
 pub fn neg_shift_left_d(a: &mut Poly) {
-    a.0.iter_mut().for_each(|x| *x = -(*x << D));
+    vectorized!({
+        a.0.iter_mut().for_each(|x| *x = -(*x << D));
+    })
 }
 
 /// `Power2Round` (Algorithm 35) of coefficients in `[0, Q)`: `a` becomes the high part and `low`
 /// the low part in `(-2^(D-1), 2^(D-1)]`.
 pub fn power2round(a: &mut Poly, low: &mut Poly) {
-    for (x, l) in a.0.iter_mut().zip(&mut low.0) {
-        let high = (*x + (1 << (D - 1)) - 1) >> D;
-        *l = *x - (high << D);
-        *x = high;
-    }
+    vectorized!({
+        for (x, l) in a.0.iter_mut().zip(&mut low.0) {
+            let high = (*x + (1 << (D - 1)) - 1) >> D;
+            *l = *x - (high << D);
+            *x = high;
+        }
+    })
 }
 
 /// `Decompose` (Algorithm 36) of one coefficient in `[0, Q)` into `(high, low)`.
@@ -92,22 +104,26 @@ fn decompose_coeff(a: i32, gamma2: i32) -> (i32, i32) {
 /// the high part and `low` the low part.
 #[inline]
 pub fn decompose(a: &mut Poly, low: &mut Poly, gamma2: i32) {
-    for (x, l) in a.0.iter_mut().zip(&mut low.0) {
-        (*x, *l) = decompose_coeff(caddq(*x), gamma2);
-    }
+    vectorized!({
+        for (x, l) in a.0.iter_mut().zip(&mut low.0) {
+            (*x, *l) = decompose_coeff(caddq(*x), gamma2);
+        }
+    })
 }
 
 /// Whether some coefficient is at least `bound` in absolute value. Coefficients must be reduced
 /// with [`reduce`]. Scans every coefficient, so the running time reveals nothing.
 #[inline]
 pub fn exceeds(a: &Poly, bound: i32) -> bool {
-    debug_assert!(bound <= (Q - 1) / 8);
-    let mut over = 0;
-    for &x in &a.0 {
-        let abs = x - ((x >> 31) & (2 * x));
-        over |= (bound - 1 - abs) >> 31;
-    }
-    over != 0
+    vectorized!({
+        debug_assert!(bound <= (Q - 1) / 8);
+        let mut over = 0;
+        for &x in &a.0 {
+            let abs = x - ((x >> 31) & (2 * x));
+            over |= (bound - 1 - abs) >> 31;
+        }
+        over != 0
+    })
 }
 
 /// `MakeHint` for every coefficient, in the form used by the reference implementation: `low` is
@@ -115,16 +131,18 @@ pub fn exceeds(a: &Poly, bound: i32) -> bool {
 /// returns the number of ones.
 #[inline]
 pub fn make_hint(low: &mut Poly, high: &Poly, gamma2: i32) -> usize {
-    let mut ones = 0;
-    for (l, &h) in low.0.iter_mut().zip(&high.0) {
-        // 1 iff low > gamma2, or low < -gamma2, or (low == -gamma2 and high != 0).
-        let above = (gamma2 - *l) >> 31;
-        let below = (*l + gamma2) >> 31;
-        let edge = !((*l + gamma2) | -(*l + gamma2)) >> 31 & ((h | -h) >> 31);
-        *l = (above | below | edge) & 1;
-        ones += *l as usize;
-    }
-    ones
+    vectorized!({
+        let mut ones = 0;
+        for (l, &h) in low.0.iter_mut().zip(&high.0) {
+            // 1 iff low > gamma2, or low < -gamma2, or (low == -gamma2 and high != 0).
+            let above = (gamma2 - *l) >> 31;
+            let below = (*l + gamma2) >> 31;
+            let edge = !((*l + gamma2) | -(*l + gamma2)) >> 31 & ((h | -h) >> 31);
+            *l = (above | below | edge) & 1;
+            ones += *l as usize;
+        }
+        ones
+    })
 }
 
 /// `UseHint` (Algorithm 40) for every coefficient of `a` in `(-Q, Q)`, with the hint one at the
@@ -142,9 +160,11 @@ pub fn use_hint(a: &mut Poly, positions: &[u8], gamma2: i32) {
         let moved = if low > 0 { high + 1 } else { high - 1 };
         *x = moved.rem_euclid(m) * 2 * gamma2;
     }
-    for x in &mut a.0 {
-        *x = decompose_coeff(caddq(*x), gamma2).0;
-    }
+    vectorized!({
+        for x in &mut a.0 {
+            *x = decompose_coeff(caddq(*x), gamma2).0;
+        }
+    })
 }
 
 #[cfg(test)]
