@@ -522,3 +522,58 @@ FUNC solana_ml_dsa_aarch64_dot
     ret
 ENDFUNC solana_ml_dsa_aarch64_dot
 
+// void dot_plus(int32_t out[256], const int32_t *a, const int32_t *b, size_t count,
+//               const int32_t a2[256], const int32_t b2[256])
+FUNC solana_ml_dsa_aarch64_dot_plus
+    mov x10, x4
+    mov x11, x5
+    mov w9, #0xe001
+    movk w9, #0x7f, lsl #16
+    dup v16.4s, w9
+    mov w9, #0x2001
+    movk w9, #0x380, lsl #16
+    dup v17.4s, w9
+    mov x4, #32
+1:
+    movi v18.2d, #0
+    movi v19.2d, #0
+    movi v20.2d, #0
+    movi v21.2d, #0
+    mov x5, x1
+    mov x6, x2
+    mov x7, x3
+2:
+    ldp q0, q1, [x5]
+    ldp q2, q3, [x6]
+    add x5, x5, #1024
+    add x6, x6, #1024
+    smlal v18.2d, v0.2s, v2.2s
+    smlal2 v19.2d, v0.4s, v2.4s
+    smlal v20.2d, v1.2s, v3.2s
+    smlal2 v21.2d, v1.4s, v3.4s
+    subs x7, x7, #1
+    b.ne 2b
+    ldp q0, q1, [x10], #32
+    ldp q2, q3, [x11], #32
+    smlal v18.2d, v0.2s, v2.2s
+    smlal2 v19.2d, v0.4s, v2.4s
+    smlal v20.2d, v1.2s, v3.2s
+    smlal2 v21.2d, v1.4s, v3.4s
+    uzp1 v0.4s, v18.4s, v19.4s
+    uzp1 v1.4s, v20.4s, v21.4s
+    mul v0.4s, v0.4s, v17.4s
+    mul v1.4s, v1.4s, v17.4s
+    smlsl v18.2d, v0.2s, v16.2s
+    smlsl2 v19.2d, v0.4s, v16.4s
+    smlsl v20.2d, v1.2s, v16.2s
+    smlsl2 v21.2d, v1.4s, v16.4s
+    uzp2 v0.4s, v18.4s, v19.4s
+    uzp2 v1.4s, v20.4s, v21.4s
+    stp q0, q1, [x0], #32
+    add x1, x1, #32
+    add x2, x2, #32
+    subs x4, x4, #1
+    b.ne 1b
+    ret
+ENDFUNC solana_ml_dsa_aarch64_dot_plus
+

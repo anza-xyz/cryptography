@@ -66,6 +66,14 @@ extern "C" {
     fn solana_ml_dsa_aarch64_ntt(a: *mut i32, table: *const i32);
     fn solana_ml_dsa_aarch64_intt(a: *mut i32, table: *const i32);
     fn solana_ml_dsa_aarch64_dot(out: *mut i32, a: *const i32, b: *const i32, count: usize);
+    fn solana_ml_dsa_aarch64_dot_plus(
+        out: *mut i32,
+        a: *const i32,
+        b: *const i32,
+        count: usize,
+        a2: *const i32,
+        b2: *const i32,
+    );
     #[cfg(test)]
     fn solana_ml_dsa_aarch64_ntt_montgomery(a: *mut i32, table: *const i32);
 }
@@ -204,6 +212,21 @@ pub fn dot(out: &mut Poly, a: &[Poly], b: &[Poly]) {
     assert!(a.len() == b.len() && !a.is_empty());
     // SAFETY: the routine reads `a.len()` consecutive polynomials from each input and writes one.
     unsafe { solana_ml_dsa_aarch64_dot(out.0.as_mut_ptr(), a.as_ptr().cast(), b.as_ptr().cast(), a.len()) }
+}
+
+pub fn dot_plus(out: &mut Poly, a: &[Poly], b: &[Poly], a2: &Poly, b2: &Poly) {
+    assert!(a.len() == b.len() && !a.is_empty());
+    // SAFETY: as in `dot`, and the routine reads one polynomial from each of the last two inputs.
+    unsafe {
+        solana_ml_dsa_aarch64_dot_plus(
+            out.0.as_mut_ptr(),
+            a.as_ptr().cast(),
+            b.as_ptr().cast(),
+            a.len(),
+            a2.0.as_ptr(),
+            b2.0.as_ptr(),
+        )
+    }
 }
 
 /// [`reject_uniform_scalar`], eight candidates at a time while they are all accepted, which is
@@ -385,6 +408,13 @@ pub(crate) mod tests {
             portable::dot(&mut want, &a, &b);
             dot(&mut got, &a, &b);
             assert_eq!(got.0, want.0, "{count} terms");
+            // One more term, at the bound of both factors.
+            if count < 8 {
+                let (a2, b2) = (random_poly(300 + count, 9 * Q - 1), random_poly(400 + count, 9 * Q - 1));
+                portable::dot_plus(&mut want, &a, &b, &a2, &b2);
+                dot_plus(&mut got, &a, &b, &a2, &b2);
+                assert_eq!(got.0, want.0, "{count} terms and one");
+            }
         }
     }
 }

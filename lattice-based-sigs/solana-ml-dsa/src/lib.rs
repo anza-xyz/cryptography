@@ -484,7 +484,7 @@ pub struct VerifyingKey<P: ParameterSet> {
     tr: [u8; HASH_LEN],
     /// The public matrix `A`.
     matrix: P::Matrix,
-    /// `t1 * 2^D` in the transform domain.
+    /// `-t1 * 2^D` in the transform domain.
     t1: P::VecK,
 }
 
@@ -506,7 +506,7 @@ impl<P: ParameterSet> VerifyingKey<P> {
         let bytes = bytes.as_ref();
         for (poly, input) in vk.t1.as_mut().iter_mut().zip(bytes[32..].chunks_exact(packed_len(encode::T1_BITS))) {
             encode::unpack_t1(poly, input);
-            poly::shift_left_d(poly);
+            poly::neg_shift_left_d(poly);
             ntt::forward(poly);
         }
         match matrix {
@@ -576,12 +576,10 @@ impl<P: ParameterSet> VerifyingKey<P> {
         xof.update(&message_representative(&self.tr, message));
         let mut packed = [0u8; packed_len(6)];
         let packed = &mut packed[..packed_len(encode::w1_bits::<P>())];
-        let (mut w, mut ct1) = (Poly::ZERO, Poly::ZERO);
+        let mut w = Poly::ZERO;
         for ((row, t1), hint) in self.matrix.as_ref().chunks_exact(P::L).zip(self.t1.as_ref()).zip(hint.as_ref()) {
-            ntt::dot(&mut w, row, z.as_ref());
-            ntt::dot(&mut ct1, core::slice::from_ref(&c), core::slice::from_ref(t1));
-            poly::sub_assign(&mut w, &ct1);
-            poly::reduce(&mut w);
+            // One sum for the whole row: the key stores `t1` negated.
+            ntt::dot_plus(&mut w, row, z.as_ref(), &c, t1);
             ntt::inverse_to_montgomery(&mut w);
             poly::freeze_all(&mut w);
             poly::use_hint(&mut w, hint, P::GAMMA2);

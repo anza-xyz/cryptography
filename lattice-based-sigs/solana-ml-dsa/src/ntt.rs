@@ -135,6 +135,13 @@ pub mod portable {
         }
     }
 
+    pub fn dot_plus(out: &mut Poly, a: &[Poly], b: &[Poly], a2: &Poly, b2: &Poly) {
+        for (j, o) in out.0.iter_mut().enumerate() {
+            let acc: i64 = a.iter().zip(b).map(|(x, y)| x.0[j] as i64 * y.0[j] as i64).sum();
+            *o = montgomery_reduce(acc + a2.0[j] as i64 * b2.0[j] as i64);
+        }
+    }
+
     /// The forward transform with Montgomery multiplication, for the timing comparison.
     #[cfg(test)]
     pub fn forward_montgomery(a: &mut Poly) {
@@ -190,6 +197,15 @@ pub fn inverse_to_montgomery(a: &mut Poly) {
 pub fn dot(out: &mut Poly, a: &[Poly], b: &[Poly]) {
     debug_assert!(a.len() == b.len() && a.len() <= 8);
     backend::dot(out, a, b);
+}
+
+/// [`dot`] with one more term, `a2 * b2`, which need not lie next to the others. The bound on the
+/// sum is the same, and a matrix row times a transformed vector plus one product of two
+/// transformed polynomials stays within it: at most `7 * 9 + 81` times `Q^2`.
+#[inline]
+pub fn dot_plus(out: &mut Poly, a: &[Poly], b: &[Poly], a2: &Poly, b2: &Poly) {
+    debug_assert!(a.len() == b.len() && a.len() <= 7);
+    backend::dot_plus(out, a, b, a2, b2);
 }
 
 #[cfg(test)]

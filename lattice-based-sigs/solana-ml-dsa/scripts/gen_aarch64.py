@@ -261,12 +261,16 @@ def intt(name):
     return e.lines
 
 
-def dot(name):
+def dot(name, extra):
     """out (x0) = 2^-32 * sum of a[i] * b[i] over the x3 polynomials at x1 and x2.
 
+    With `extra`, the sum has one more term: the product of the polynomials at x4 and x5.
     The products are accumulated in 64 bits and Montgomery-reduced once."""
     e = Emitter()
     e.raw(f"FUNC {name}")
+    if extra:
+        e.op("mov x10, x4")
+        e.op("mov x11, x5")
     load_q(e)
     e.op("mov w9, #0x2001")  # Q^-1 mod 2^32 = 0x03802001
     e.op("movk w9, #0x380, lsl #16")
@@ -289,6 +293,13 @@ def dot(name):
     e.op("smlal2 v21.2d, v1.4s, v3.4s")
     e.op("subs x7, x7, #1")
     e.op("b.ne 2b")
+    if extra:
+        e.op("ldp q0, q1, [x10], #32")
+        e.op("ldp q2, q3, [x11], #32")
+        e.op("smlal v18.2d, v0.2s, v2.2s")
+        e.op("smlal2 v19.2d, v0.4s, v2.4s")
+        e.op("smlal v20.2d, v1.2s, v3.2s")
+        e.op("smlal2 v21.2d, v1.4s, v3.4s")
     # t = lo32(acc) * Q^-1; result = (acc - t * Q) >> 32.
     e.op("uzp1 v0.4s, v18.4s, v19.4s")
     e.op("uzp1 v1.4s, v20.4s, v21.4s")
@@ -322,7 +333,10 @@ if __name__ == "__main__":
     out += ["// void ntt(int32_t a[256], const int32_t table[528])"] + ntt("solana_ml_dsa_aarch64_ntt", False) + [""]
     out += ["// void intt(int32_t a[256], const int32_t table[528])"] + intt("solana_ml_dsa_aarch64_intt") + [""]
     out += ["// void dot(int32_t out[256], const int32_t *a, const int32_t *b, size_t count)"]
-    out += dot("solana_ml_dsa_aarch64_dot") + [""]
+    out += dot("solana_ml_dsa_aarch64_dot", False) + [""]
+    out += ["// void dot_plus(int32_t out[256], const int32_t *a, const int32_t *b, size_t count,"]
+    out += ["//               const int32_t a2[256], const int32_t b2[256])"]
+    out += dot("solana_ml_dsa_aarch64_dot_plus", True) + [""]
     open("src/aarch64/arith.s", "w").write("\n".join(out) + "\n")
 
     out = [HEADER, "// The forward transform with Montgomery multiplication, built for tests only: it exists"]

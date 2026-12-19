@@ -56,9 +56,9 @@ pub fn freeze_all(a: &mut Poly) {
     a.0.iter_mut().for_each(|x| *x = freeze(*x));
 }
 
-/// Multiplies by `2^D`. Coefficients must be below `2^10`.
-pub fn shift_left_d(a: &mut Poly) {
-    a.0.iter_mut().for_each(|x| *x <<= D);
+/// Multiplies by `-2^D`. Coefficients must be below `2^10`.
+pub fn neg_shift_left_d(a: &mut Poly) {
+    a.0.iter_mut().for_each(|x| *x = -(*x << D));
 }
 
 /// `Power2Round` (Algorithm 35) of coefficients in `[0, Q)`: `a` becomes the high part and `low`
