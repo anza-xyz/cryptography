@@ -20,4 +20,14 @@ zeroize = { workspace = true }
 cpufeatures = { workspace = true }
 
 [dev-dependencies]
+criterion = { workspace = true }
 hex = { workspace = true }
+# The RustCrypto implementations, to benchmark against.
+hybrid-array = "0.4"
+keccak = { version = "0.2.4", features = ["parallel"] }
+sha3 = "0.12"
+shake = "0.1"
+
+[[bench]]
+name = "keccak"
+harness = false
