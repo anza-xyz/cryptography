@@ -216,7 +216,14 @@ mod tests {
     type Kernel = unsafe fn(&mut [[u64; 25]]);
 
     /// Every kernel this CPU can run, on consecutive states, with the number of states it permutes.
+    ///
+    /// A CPU without AVX-512 leaves the AVX-512 kernels untested. Setting `KECCAK_REQUIRE_AVX512`
+    /// makes that a failure, for CI, which runs the tests on an emulated CPU that has it.
     fn available() -> Vec<(&'static str, Kernel, usize)> {
+        assert!(
+            (avx512f::get() && avx512vl::get()) || std::env::var_os("KECCAK_REQUIRE_AVX512").is_none(),
+            "KECCAK_REQUIRE_AVX512 is set, but the CPU lacks AVX-512F or AVX-512VL"
+        );
         let mut out: Vec<(&'static str, Kernel, usize)> = Vec::new();
         if avx2::get() {
             out.push(("avx2", |s| unsafe { permute4(core::array::from_fn(|i| s[i].as_mut_ptr())) }, 4));

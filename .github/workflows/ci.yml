@@ -138,10 +138,11 @@ jobs:
           cargo test -p solana-bn254-backend --target "$AVX512_TARGET" \
             --all-targets --no-run
 
-  # A baseline build exercises the run-time selection of the IFMA and ADX
-  # kernels; the emulated Ice Lake CPU reports both.
+  # GitHub runners have no AVX-512, so the AVX-512 kernels run on an emulated Ice
+  # Lake CPU. A baseline build exercises their selection at run time: the CPU
+  # reports IFMA and ADX for BN254, and AVX-512F and AVX-512VL for Keccak.
   bn254-avx512-tests:
-    name: BN254 AVX-512 tests under Intel SDE
+    name: AVX-512 tests under Intel SDE
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -183,6 +184,13 @@ jobs:
           # Fail rather than skip the direct IFMA tests if SDE hides the CPU features.
           BN254_REQUIRE_IFMA: "1"
         run: cargo test -p solana-bn254-backend --target "$AVX512_TARGET" --lib --tests
+
+      - name: Test Keccak
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ runner.temp }}/sde/sde64 -icl --
+          # Fail rather than skip the AVX-512 kernels if SDE hides the CPU features.
+          KECCAK_REQUIRE_AVX512: "1"
+        run: cargo test -p solana-keccak --target "$AVX512_TARGET" --lib --tests
 
   # wasm32 has no 64x64->128-bit multiply, so the ed25519 u64 backend builds
   # its products differently there.
