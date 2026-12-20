@@ -213,3 +213,39 @@ jobs:
 
       - name: Test
         run: cargo test -p solana-ed25519 --target wasm32-wasip1 --lib --tests
+
+  # The Lean proofs that the Keccak round functions are the round of FIPS 202.
+  keccak-proofs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hash-functions/solana-keccak
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The proofs are about the Lean translation of the Rust round functions,
+      # so the translation must be the one of the sources in this commit. The
+      # status, unlike a diff, also reports a generated file that is not
+      # committed.
+      - name: Check that the Lean translation is up to date
+        run: |
+          python3 scripts/gen_lean.py
+          git diff -- proofs
+          test -z "$(git status --porcelain -- proofs)"
+
+      - name: Install elan
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            --output "$RUNNER_TEMP/elan.tar.gz"
+          printf '%s  %s\n' \
+            797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4 \
+            "$RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Check the proofs
+        working-directory: hash-functions/solana-keccak/proofs
+        run: lake build
