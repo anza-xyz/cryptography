@@ -201,6 +201,9 @@ impl Sponge {
     }
 
     /// SHA3-`bits` for bits in {224, 256, 384, 512}. Panics for any other value.
+    ///
+    /// The digest is the first `bits / 8` bytes squeezed. The sponge does not stop there, and
+    /// what follows is not an output of SHA-3.
     pub fn sha3(bits: usize) -> Self {
         assert!(matches!(bits, 224 | 256 | 384 | 512), "no such SHA-3 variant");
         Self::new(200 - bits / 4, SUFFIX_SHA3)
