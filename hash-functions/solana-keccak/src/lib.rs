@@ -169,7 +169,8 @@ fn with_block<R>(state: &State, rate: usize, f: impl FnOnce(&[u8]) -> R) -> R {
 /// Streaming sponge with a fixed rate and domain-separation suffix.
 ///
 /// Absorb with [`update`](Self::update), then squeeze any number of times with
-/// [`squeeze`](Self::squeeze). The state is wiped on drop because it may hold secret input.
+/// [`squeeze`](Self::squeeze). The state is wiped on drop because it may hold secret input; what
+/// the permutation leaves on the stack is not (see "Secrets" in the README).
 ///
 /// The permutation is applied as late as possible: a sponge that has absorbed a whole block, or
 /// been padded, or had a whole block squeezed out, permutes when it is next used. Until then

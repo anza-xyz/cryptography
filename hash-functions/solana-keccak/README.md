@@ -12,9 +12,24 @@ crates of this repository.
   out their blocks in place.
 * A hash that cannot be batched can still ride along: `SpongeBatch::squeeze_block_with` takes a
   `Sponge` whose pending permutation it performs together with its own.
-* All code is constant time, and sponge states are wiped on drop.
+* All code is constant time, and sponge states are wiped on drop (see [Secrets](#secrets) for
+  what is not wiped).
 
 The `portable` feature forces the portable permutation, for testing.
+
+## Secrets
+
+A `Sponge` and a `SpongeBatch` wipe their states when dropped. Nothing else is wiped:
+
+* The permutations leave lanes of intermediate states in their stack frames and in registers.
+  A state has more lanes than there are registers to hold them (25 against 16 with AVX2), so the
+  compiler spills them, and Rust has no means of wiping the frame of a function that has
+  returned. Keccak-f is a permutation, so an intermediate state determines the state it came
+  from, and with it absorbed input that is still in the rate.
+* Moving or cloning a sponge can leave a copy of its state behind.
+* The states passed to `permute` and `permute_batch` belong to the caller.
+
+A caller that must not leave secrets in memory has to wipe the stack itself after hashing them.
 
 ## Benchmarks
 
