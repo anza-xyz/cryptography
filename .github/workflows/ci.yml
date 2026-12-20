@@ -138,10 +138,11 @@ jobs:
           cargo test -p solana-bn254-backend --target "$AVX512_TARGET" \
             --all-targets --no-run
 
-  # A baseline build exercises the run-time selection of the IFMA and ADX
-  # kernels; the emulated Ice Lake CPU reports both.
+  # GitHub runners have no AVX-512, so the AVX-512 kernels run on an emulated Ice
+  # Lake CPU. A baseline build exercises their selection at run time: the CPU
+  # reports IFMA and ADX for BN254, and AVX-512F and AVX-512VL for Keccak.
   bn254-avx512-tests:
-    name: BN254 AVX-512 tests under Intel SDE
+    name: AVX-512 tests under Intel SDE
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -184,6 +185,13 @@ jobs:
           BN254_REQUIRE_IFMA: "1"
         run: cargo test -p solana-bn254-backend --target "$AVX512_TARGET" --lib --tests
 
+      - name: Test Keccak
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ runner.temp }}/sde/sde64 -icl --
+          # Fail rather than skip the AVX-512 kernels if SDE hides the CPU features.
+          KECCAK_REQUIRE_AVX512: "1"
+        run: cargo test -p solana-keccak --target "$AVX512_TARGET" --lib --tests
+
   # wasm32 has no 64x64->128-bit multiply, so the ed25519 u64 backend builds
   # its products differently there.
   ed25519-wasm32-tests:
@@ -213,3 +221,39 @@ jobs:
 
       - name: Test
         run: cargo test -p solana-ed25519 --target wasm32-wasip1 --lib --tests
+
+  # The Lean proofs that the Keccak round functions are the round of FIPS 202.
+  keccak-proofs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hash-functions/solana-keccak
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The proofs are about the Lean translation of the Rust round functions,
+      # so the translation must be the one of the sources in this commit. The
+      # status, unlike a diff, also reports a generated file that is not
+      # committed.
+      - name: Check that the Lean translation is up to date
+        run: |
+          python3 scripts/gen_lean.py
+          git diff -- proofs
+          test -z "$(git status --porcelain -- proofs)"
+
+      - name: Install elan
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            --output "$RUNNER_TEMP/elan.tar.gz"
+          printf '%s  %s\n' \
+            797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4 \
+            "$RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Check the proofs
+        working-directory: hash-functions/solana-keccak/proofs
+        run: lake build
