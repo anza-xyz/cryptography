@@ -1,0 +1,5 @@
+name = "KeccakProofs"
+defaultTargets = ["KeccakProofs"]
+
+[[lean_lib]]
+name = "KeccakProofs"
