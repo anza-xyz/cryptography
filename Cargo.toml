@@ -2,6 +2,8 @@
 members = [
     "curve25519/curve25519-cuda",
     "curve25519/solana-ed25519",
+    "hash-functions/solana-keccak",
+    "lattice-based-sigs/solana-ml-dsa",
     "secp256r1",
     "syscall/bls12-381-syscall",
     "syscall/bn254-syscall",
@@ -32,6 +34,7 @@ cfg-if = "1"
 criterion = { version = "0.8" }
 color-eyre = "0.6"
 solana-ed25519 = { path = "curve25519/solana-ed25519" }
+solana-keccak = { path = "hash-functions/solana-keccak" }
 curve25519-dalek = "4.1.3"
 curve25519-dalek-derive = "0.1.1"
 cpufeatures = "0.3.0"

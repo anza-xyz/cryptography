@@ -66,6 +66,49 @@ jobs:
         run: |
           cargo test -p solana-ed25519 --features std --lib
 
+  # `rust-checks` tests the fastest backend of each runner. This job adds AArch64 Linux, the
+  # portable code that the assembly is checked against, and the constant-time check.
+  ml-dsa:
+    name: ml-dsa (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test
+        run: cargo test --release -p solana-ml-dsa -p solana-keccak
+
+      - name: Test (portable backends)
+        run: |
+          cargo test --release -p solana-keccak --features portable
+          cargo test --release -p solana-ml-dsa --features portable
+
+      # Memcheck reports every branch and memory index that depends on the signing key or the
+      # signing randomness, which the test marks as undefined. x86-64 only: this checks the
+      # portable arithmetic; the AArch64 assembly has no data-dependent control flow to check.
+      - name: Constant-time check (Valgrind)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind
+          binary=$(cargo test --release -p solana-ml-dsa --features ct-testing --test ct \
+            --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "ct") | .executable')
+          valgrind --error-exitcode=1 --track-origins=yes "$binary"
+
   # These target features make LLVM generate AVX-512 code. GitHub runners have
   # no AVX-512 IFMA, so target binaries must only be compiled and never
   # executed.
