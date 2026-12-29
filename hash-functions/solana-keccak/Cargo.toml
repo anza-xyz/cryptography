@@ -1,0 +1,33 @@
+[package]
+name = "solana-keccak"
+version = "0.1.0"
+edition = "2021"
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+description = "Keccak-f[1600], SHAKE and SHA-3 with batched SIMD permutations"
+license = { workspace = true }
+rust-version = { workspace = true }
+
+[features]
+# Use the portable permutation even where a hardware backend exists (for testing).
+portable = []
+
+[dependencies]
+zeroize = { workspace = true }
+
+[target.'cfg(any(target_arch = "aarch64", target_arch = "x86_64"))'.dependencies]
+cpufeatures = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+hex = { workspace = true }
+# The RustCrypto implementations, to benchmark against.
+hybrid-array = "0.4"
+keccak = { version = "0.2.4", features = ["parallel"] }
+sha3 = "0.12"
+shake = "0.1"
+
+[[bench]]
+name = "keccak"
+harness = false
