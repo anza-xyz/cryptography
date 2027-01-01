@@ -434,7 +434,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d524456ba66e72eb8b115ff89e01e497f8e6d11d78b70b1aa13c0fbd97540a81"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.1",
+ "cpufeatures 0.3.2",
  "rand_core 0.10.1",
 ]
 
@@ -540,9 +540,9 @@ dependencies = [
 
 [[package]]
 name = "cpufeatures"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
 ]
@@ -1653,7 +1653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.1",
+ "cpufeatures 0.3.2",
  "digest 0.11.3",
 ]
 
@@ -1707,7 +1707,7 @@ dependencies = [
  "ark-bn254",
  "ark-ec",
  "ark-ff",
- "cpufeatures 0.3.1",
+ "cpufeatures 0.3.2",
  "criterion",
  "light-poseidon",
  "num-bigint 0.5.1",
@@ -1753,7 +1753,7 @@ dependencies = [
  "bincode",
  "cfg-if",
  "color-eyre",
- "cpufeatures 0.3.1",
+ "cpufeatures 0.3.2",
  "criterion",
  "curve25519-dalek",
  "curve25519-dalek-derive",
